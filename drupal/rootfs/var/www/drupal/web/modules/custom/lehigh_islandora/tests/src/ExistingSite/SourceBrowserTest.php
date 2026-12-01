@@ -28,26 +28,48 @@ final class SourceBrowserTest extends ExistingSiteBase {
   }
 
   /**
-   * Anonymous requests cannot access preview pages or API endpoints.
+   * Public browser routes retain entity access and transcription validation.
    */
-  public function testAuthenticationRequired(): void {
-    $source = $this->collection('Authenticated preview');
-    $subject = $this->browserTerm(['vid' => 'subject', 'name' => 'Preview subject']);
+  public function testAnonymousBrowserAccess(): void {
+    $source = $this->collection('Public browser source');
+    $subject = $this->browserTerm(['vid' => 'subject', 'name' => 'Public subject']);
+    $model = $this->browserTerm(['vid' => 'islandora_models', 'name' => 'Publication Issue']);
+    $this->createNode([
+      'type' => 'islandora_object',
+      'title' => 'Public issue',
+      'status' => 1,
+      'field_model' => $model->id(),
+      'field_member_of' => $source->id(),
+      'field_subject' => $subject->id(),
+    ]);
     $this->drupalLogout();
     $api = '/api/v1/source-browser/' . $source->id();
     foreach ([
-      '/pfaffs',
-      '/browse-source/' . $source->id(),
-      $api,
-      $api . '/search',
-      $api . '/index',
-      $api . '/index/' . $subject->id(),
-      $api . '/downloads',
-      $api . '/transcription/1/1',
-    ] as $path) {
-      $this->drupalGet($path);
-      $this->assertSession()->statusCodeEquals(403);
+      '/pfaffs' => ['query' => ['source' => $source->id()]],
+      $api => [],
+      $api . '/search' => [],
+      $api . '/index' => [],
+      $api . '/index/' . $subject->id() => [],
+      $api . '/downloads' => [],
+    ] as $path => $options) {
+      $this->drupalGet($path, $options);
+      $session = $this->getSession();
+      $status = $session->getStatusCode();
+      $this->assertSame(200, $status, sprintf(
+        "Anonymous GET %s returned HTTP %d.\nFinal URL: %s\nResponse excerpt: %s",
+        $path . (isset($options['query']) ? '?' . http_build_query($options['query']) : ''),
+        $status,
+        $session->getCurrentUrl(),
+        mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags($session->getPage()->getContent()))), 0, 1000),
+      ));
     }
+    $this->drupalGet($api . '/transcription/1/1');
+    $this->assertSession()->statusCodeEquals(404);
+    $source->setUnpublished()->save();
+    $this->drupalGet($api);
+    $this->assertSession()->statusCodeEquals(403);
+    $this->drupalGet('/pfaffs', ['query' => ['source' => $source->id()]]);
+    $this->assertSession()->statusCodeEquals(404);
   }
 
   /**
@@ -153,7 +175,8 @@ final class SourceBrowserTest extends ExistingSiteBase {
     $this->assertSession()->statusCodeEquals(200);
     $term_data = json_decode($this->getSession()->getPage()->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
     $this->assertSame('Zebra index test', $term_data['title']);
-    $this->assertSame($issue->label(), $term_data['hits'][0]['title']);
+    $this->assertSame($issue->id(), (string) $term_data['groups'][0]['issue']);
+    $this->assertStringContainsString($issue->label(), $term_data['groups'][0]['label']);
 
     $source->set('field_display_hints', [])->save();
     $this->assertFalse($repository->isBrowserSource($source));
@@ -252,7 +275,7 @@ final class SourceBrowserTest extends ExistingSiteBase {
       $data = json_decode($this->getSession()->getPage()->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
       $this->assertSame([], $data['results']);
       $stack = \Drupal::service('request_stack');
-      $request = Request::create('/browse-source?issue=' . $first->id());
+      $request = Request::create('/pfaffs?issue=' . $first->id());
       $request->setSession(new Session(new MockArraySessionStorage()));
       $stack->push($request);
       try {
@@ -336,14 +359,15 @@ final class SourceBrowserTest extends ExistingSiteBase {
       }
       $this->drupalGet('/api/v1/source-browser/' . $source->id() . '/index');
       $index = json_decode($this->getSession()->getPage()->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
-      $this->assertSame([], $index['A'][0]['hits']);
-      $tid = $index['A'][0]['tid'];
+      $this->assertCount(1, $index['A'][0]['groups'][0]['hits']);
+      $tid = $index['A'][0]['tids'][0];
       $this->drupalGet('/api/v1/source-browser/' . $source->id() . '/index/' . $tid);
       $this->assertSession()->statusCodeEquals(200);
       $term = json_decode($this->getSession()->getPage()->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
-      $this->assertCount(1, $term['hits']);
-      $this->assertSame('Vol. 1, pp. 116–118', $term['hits'][0]['title']);
-      $this->assertStringContainsString('page=' . $page->id(), $term['hits'][0]['browser_url']);
+      $this->assertCount(1, $term['groups'][0]['hits']);
+      $this->assertSame('vol. 1', $term['groups'][0]['label']);
+      $this->assertSame('116–118', $term['groups'][0]['hits'][0]['label']);
+      $this->assertStringContainsString('page=' . $page->id(), $term['groups'][0]['hits'][0]['browser_url']);
       $this->assertSame(1, $importer->importDates($source, $directory . '/dates.csv', 'gunn', TRUE)['written']);
       $this->assertSame(0, $importer->importDates($source, $directory . '/dates.csv', 'gunn', TRUE)['written']);
       $this->assertSame(1, $importer->importTranscriptions($source, $directory, TRUE)['written']);
@@ -448,6 +472,7 @@ final class SourceBrowserTest extends ExistingSiteBase {
         ],
       ]);
       $this->assertSession()->pageTextContains('A café diary transcription <with literal brackets>.');
+      $this->assertSession()->elementNotExists('css', '.source-browser__viewer');
       $this->assertSession()->pageTextNotContains('Page-level description');
       $this->assertSession()->pageTextNotContains('Volume / document description');
       $this->drupalGet('/api/v1/source-browser/' . $source->id() . '/transcription/' . $volume->id() . '/' . $page->id());
@@ -516,8 +541,10 @@ final class SourceBrowserTest extends ExistingSiteBase {
           'tab' => 'transcription',
         ],
       ]);
-      $this->assertSession()->elementNotExists('css', 'iframe.source-browser__transcription-pdf');
+      $this->assertSession()->elementExists('css', '.source-browser__tabs a[href*="tab=transcription"]');
+      $this->assertSession()->elementExists('css', '.source-browser__transcription-pdf iframe');
       $this->assertSession()->pageTextContains('A café diary transcription <with literal brackets>.');
+      $this->assertSession()->elementNotExists('css', '.source-browser__viewer');
       $this->createMedia([
         'bundle' => 'document',
         'name' => 'Page PDF transcription',
@@ -534,14 +561,15 @@ final class SourceBrowserTest extends ExistingSiteBase {
           'tab' => 'transcription',
         ],
       ]);
-      $pdf_viewer = $this->assertSession()->elementExists('css', 'iframe.source-browser__transcription-pdf');
-      $this->assertStringEndsWith('#view=FitH', $pdf_viewer->getAttribute('src'));
+      $this->assertSession()->elementNotExists('css', '.source-browser__viewer');
+      $pdf_viewer = $this->assertSession()->elementExists('css', '.source-browser__transcription-pdf iframe');
+      $this->assertStringContainsString('viewer.html?file=', $pdf_viewer->getAttribute('src'));
       $this->assertSession()->linkExists('Open or download the PDF transcription');
       $this->assertSession()->pageTextNotContains('Lower priority OCR text');
       $this->drupalGet('/api/v1/source-browser/' . $source->id() . '/transcription/' . $volume->id() . '/' . $page->id());
       $result = json_decode($this->getSession()->getPage()->getContent(), TRUE, 512, JSON_THROW_ON_ERROR);
       $this->assertNotEmpty($result['transcriptions']);
-      $this->assertSame([$page->label()], array_values(array_unique(array_column($result['transcriptions'], 'node_title'))));
+      $this->assertEqualsCanonicalizing([$page->label(), $volume->label()], array_values(array_unique(array_column($result['transcriptions'], 'node_title'))));
 
       $volume->set('field_edtf_date_embargo', '2999-12-31')->save();
       $this->assertSame([], $resolver->resolveMany([$volume, $page]));
@@ -558,7 +586,7 @@ final class SourceBrowserTest extends ExistingSiteBase {
         ],
       ]);
       $this->assertSession()->pageTextNotContains('A café diary transcription');
-      $this->assertSession()->elementNotExists('css', 'iframe.source-browser__transcription-pdf');
+      $this->assertSession()->elementNotExists('css', '.source-browser__transcription-pdf iframe');
 
       file_put_contents($directory . '/gunn_index.csv', "id,subj,spage,epage,ptr,vol\n3,2,116,118,999999,1\n");
       $this->assertSame(1, $importer->importIndex($source, $directory)['invalid']);

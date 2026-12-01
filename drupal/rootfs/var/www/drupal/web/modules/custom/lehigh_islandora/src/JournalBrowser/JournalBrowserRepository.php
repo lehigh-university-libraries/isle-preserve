@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\lehigh_islandora\JournalBrowser;
 
+use Drupal\Core\Cache\Cache;
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Component\Utility\Xss;
 use Drupal\Core\Config\ConfigFactoryInterface;
@@ -19,11 +20,37 @@ use Drupal\node\NodeInterface;
 final class JournalBrowserRepository {
 
   /**
+   * Durable table for precomputed data; drush cr does not clear it.
+   */
+  public const CACHE_TABLE = 'lehigh_source_browser_cache';
+
+  /**
+   * Media use term for curated transcriptions; OCR is not shown to readers.
+   */
+  public const TRANSCRIPTION_USE = 20;
+
+  /**
+   * Node fields whose changes invalidate the durable browser cache.
+   */
+  public const WATCHED_FIELDS = [
+    'status', 'title', 'field_member_of', 'field_model', 'field_weight',
+    'field_part_detail', 'field_edtf_date_issued', 'field_edtf_date_created',
+    'field_edtf_date', 'field_display_hints', 'field_subject',
+    'field_subject_general', 'field_subject_lcsh', 'field_subjects_name',
+    'field_geographic_subject', 'field_temporal_subject',
+  ];
+
+  /**
    * Loaded descendants keyed by source node ID.
    *
    * @var array<int, array<int, \Drupal\node\NodeInterface>>
    */
   protected array $descendants = [];
+
+  /**
+   * Table availability is constant during one browser request.
+   */
+  protected ?bool $cacheTableExists = NULL;
 
   /**
    * Constructs the repository.
@@ -35,6 +62,417 @@ final class JournalBrowserRepository {
     protected DownloadResolver $downloadResolver,
     protected ConfigFactoryInterface $configFactory,
   ) {}
+
+  /**
+   * Returns cached, user-independent issue summaries in browse order.
+   *
+   * Only published nodes are listed, and Islandora Access grants view of
+   * published nodes to everyone with "access content", so one copy serves
+   * every reader. File and viewer access is still checked per request.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Summaries keyed by issue node ID.
+   */
+  public function getIssueSummaries(NodeInterface $source): array {
+    return $this->cached('issues:' . $source->id(), (int) $source->id(), function () use ($source): array {
+      $summaries = [];
+      foreach ($this->getIssues($source) as $id => $issue) {
+        $date = $this->getDate($issue);
+        $volume = $this->getPartDetail($issue, 'volume');
+        $detail = $this->getPartDetail($issue, 'issue');
+        $label = implode(', ', array_filter([
+          $volume['number'] !== '' ? 'Vol. ' . $volume['number'] : '',
+          $detail['number'] !== '' ? 'Issue ' . $detail['number'] : $detail['title'],
+        ]));
+        $summaries[(int) $id] = [
+          'nid' => (int) $id,
+          'title' => $issue->label(),
+          'date' => $date,
+          'label' => ($date !== '' ? $date . ' — ' : '') . ($label ?: $issue->label()),
+          'heading' => $issue->label(),
+          'volume_number' => $volume['number'],
+          'issue_number' => $detail['number'],
+        ];
+      }
+      return $summaries;
+    });
+  }
+
+  /**
+   * Returns the first letters that have subject index entries.
+   *
+   * @return string[]
+   *   Letters in display order.
+   */
+  public function getSubjectIndexLetters(NodeInterface $source): array {
+    $source_id = (int) $source->id();
+    return $this->cached('index-letters:' . $source_id, $source_id, function (array $generation) use ($source, $source_id): array {
+      $index = $this->buildSubjectIndex($source);
+      foreach ($index as $letter => $entries) {
+        $this->store('index:' . $source_id . ':' . $letter, $source_id, $entries, $generation);
+      }
+      return array_map('strval', array_keys($index));
+    });
+  }
+
+  /**
+   * Returns one letter of the book-style subject index.
+   *
+   * @return array<int, array<string, mixed>>
+   *   Entries with title, tids and per-issue groups of page references.
+   */
+  public function getSubjectIndexEntries(NodeInterface $source, string $letter): array {
+    if (!in_array($letter, $this->getSubjectIndexLetters($source), TRUE)) {
+      return [];
+    }
+    return $this->cached('index:' . $source->id() . ':' . $letter, (int) $source->id(),
+      fn(): array => $this->buildSubjectIndex($source)[$letter] ?? []);
+  }
+
+  /**
+   * Builds the subject index with direct queries instead of entity loads.
+   *
+   * Subjects with the same normalized label (for example a curated Gunn
+   * subject and the same name in another vocabulary) become one entry, and
+   * each page is listed once per entry, preferring the curated page range.
+   */
+  protected function buildSubjectIndex(NodeInterface $source): array {
+    $source_id = (int) $source->id();
+    $ids = $this->getDescendantIds($source_id);
+    $issues = $this->getIssueSummaries($source);
+    if (!$ids || !$issues) {
+      return [];
+    }
+    $in_source = array_flip($ids);
+    $parents = [];
+    $labels = [];
+    foreach (array_chunk($ids, 1000) as $chunk) {
+      foreach ($this->database->select('node__field_member_of', 'm')
+        ->fields('m', ['entity_id', 'field_member_of_target_id'])
+        ->condition('entity_id', $chunk, 'IN')->condition('deleted', 0)
+        ->execute() as $row) {
+        $parents[(int) $row->entity_id][] = (int) $row->field_member_of_target_id;
+      }
+    }
+    $issue_of = function (int $nid) use ($parents, $issues): ?int {
+      $seen = [];
+      $frontier = [$nid];
+      while ($frontier) {
+        $next = [];
+        foreach ($frontier as $id) {
+          if (isset($issues[$id])) {
+            return $id;
+          }
+          if (!isset($seen[$id])) {
+            $seen[$id] = TRUE;
+            array_push($next, ...($parents[$id] ?? []));
+          }
+        }
+        $frontier = $next;
+      }
+      return NULL;
+    };
+
+    // Curated ranges come first so their labels win over native duplicates.
+    $refs = [];
+    $group_labels = [];
+    if ($this->database->schema()->tableExists('lehigh_source_index_entry')) {
+      foreach ($this->database->select('lehigh_source_index_entry', 'i')
+        ->fields('i', ['subject', 'page', 'issue', 'volume', 'start_page', 'end_page'])
+        ->condition('source', $source_id)->execute() as $row) {
+        $page = (int) $row->page;
+        $issue = (int) $row->issue;
+        if (!isset($in_source[$page]) || $issue_of($page) !== $issue) {
+          continue;
+        }
+        $group_labels[$issue] ??= 'vol. ' . $row->volume;
+        $range = $row->start_page == $row->end_page ? (string) $row->start_page : $row->start_page . '–' . $row->end_page;
+        $refs[] = [(int) $row->subject, $page, $issue, $range, TRUE];
+      }
+    }
+    $native = [];
+    foreach ($this->subjectFields() as $field) {
+      $table = 'node__' . $field;
+      if (!$this->database->schema()->tableExists($table)) {
+        continue;
+      }
+      foreach (array_chunk($ids, 1000) as $chunk) {
+        $query = $this->database->select($table, 's');
+        $query->addField('s', 'entity_id', 'nid');
+        $query->addField('s', $field . '_target_id', 'tid');
+        foreach ($query->condition('entity_id', $chunk, 'IN')->condition('deleted', 0)->execute() as $row) {
+          $native[(int) $row->nid][(int) $row->tid] = (int) $row->tid;
+        }
+      }
+    }
+    if ($native) {
+      $nids = array_keys($native);
+      foreach (array_chunk($nids, 1000) as $chunk) {
+        $labels += $this->database->select('node_field_data', 'n')->fields('n', ['nid', 'title'])
+          ->condition('nid', $chunk, 'IN')->condition('default_langcode', 1)->execute()->fetchAllKeyed();
+        foreach ($this->database->select('node__field_part_detail', 'p')
+          ->fields('p', ['entity_id', 'field_part_detail_number'])
+          ->condition('entity_id', $chunk, 'IN')->condition('deleted', 0)
+          ->condition('field_part_detail_type', 'page')->condition('field_part_detail_number', '', '<>')
+          ->execute() as $row) {
+          $labels[(int) $row->entity_id] = $row->field_part_detail_number;
+        }
+      }
+      foreach ($native as $nid => $tids) {
+        if (!($issue = $issue_of($nid))) {
+          continue;
+        }
+        foreach ($tids as $tid) {
+          // A subject on the issue itself links the issue with no page list.
+          $refs[] = [$tid, $nid, $issue, $nid === $issue ? NULL : (string) ($labels[$nid] ?? $nid), FALSE];
+        }
+      }
+    }
+    if (!$refs) {
+      return [];
+    }
+
+    $terms = [];
+    foreach (array_chunk(array_unique(array_column($refs, 0)), 1000) as $chunk) {
+      $terms += $this->database->select('taxonomy_term_field_data', 't')->fields('t', ['tid', 'name'])
+        ->condition('tid', $chunk, 'IN')->condition('status', 1)->condition('default_langcode', 1)
+        ->execute()->fetchAllKeyed();
+    }
+    $position = array_flip(array_keys($issues));
+    $entries = [];
+    $curated_pages = [];
+    foreach ($refs as [$tid, $nid, $issue, $label, $curated]) {
+      if (!isset($terms[$tid])) {
+        continue;
+      }
+      $key = $this->indexKey($terms[$tid]);
+      $entries[$key]['tids'][$tid] = $tid;
+      if (!$curated && isset($curated_pages[$key][$nid])) {
+        continue;
+      }
+      if ($curated) {
+        $curated_pages[$key][$nid] = TRUE;
+      }
+      $entries[$key]['title'] ??= $terms[$tid];
+      $entries[$key]['groups'][$issue] ??= [
+        'issue' => $issue,
+        'label' => $group_labels[$issue] ?? $issues[$issue]['label'],
+        'position' => $position[$issue],
+        'hits' => [],
+      ];
+      if ($label !== NULL) {
+        $entries[$key]['groups'][$issue]['hits'][$nid . ':' . $label] ??= ['nid' => $nid, 'label' => $label];
+      }
+    }
+    $index = [];
+    foreach ($entries as $entry) {
+      usort($entry['groups'], static fn(array $a, array $b): int => $a['position'] <=> $b['position']);
+      foreach ($entry['groups'] as &$group) {
+        uasort($group['hits'], static fn(array $a, array $b): int => strnatcasecmp($a['label'], $b['label']) ?: ($a['nid'] <=> $b['nid']));
+        $group['hits'] = array_values($group['hits']);
+        unset($group['position']);
+      }
+      unset($group);
+      $entry['tids'] = array_values($entry['tids']);
+      $letter = mb_strtoupper(mb_substr($this->indexKey($entry['title']), 0, 1));
+      $index[preg_match('/^[A-Z]$/', $letter) ? $letter : '#'][] = $entry;
+    }
+    ksort($index);
+    foreach ($index as &$letter_entries) {
+      usort($letter_entries, fn(array $a, array $b): int => strnatcasecmp($this->indexKey($a['title']), $this->indexKey($b['title'])));
+    }
+    return $index;
+  }
+
+  /**
+   * Normalizes a subject label so trivially different duplicates merge.
+   */
+  protected function indexKey(string $label): string {
+    $label = html_entity_decode($label, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $label = str_replace(['’', '‘', '“', '”'], ["'", "'", '"', '"'], $label);
+    $label = preg_replace('/\s+/u', ' ', trim($label));
+    return mb_strtolower(rtrim($label, ' .,;:'));
+  }
+
+  /**
+   * Reads or builds a durable browser cache row.
+   */
+  protected function cached(string $cid, int $source_id, callable $build): array {
+    $this->access->track((new CacheableMetadata())->setCacheTags([
+      'lehigh_source_browser', 'lehigh_source_browser:' . $source_id,
+      'lehigh_source_index_entry_list',
+    ]));
+    $generation = ['', ''];
+    if ($this->hasCacheTable()) {
+      // Read the row and both generations in one database snapshot. Never take
+      // a new generation after building: that could bless pre-edit content.
+      $rows = $this->database->select(self::CACHE_TABLE, 'c')->fields('c', ['cid', 'data'])
+        ->condition('cid', [$cid, 'generation:0', 'generation:' . $source_id], 'IN')
+        ->execute()->fetchAllKeyed();
+      $generation = [$rows['generation:0'] ?? '', $rows['generation:' . $source_id] ?? ''];
+      if (isset($rows[$cid])) {
+        $value = unserialize($rows[$cid], ['allowed_classes' => FALSE]);
+        if (is_array($value) && ($value['generation'] ?? NULL) === $generation && isset($value['data'])) {
+          return $value['data'];
+        }
+      }
+    }
+    $data = $build($generation);
+    $this->store($cid, $source_id, $data, $generation);
+    return $data;
+  }
+
+  /**
+   * Writes data with the generations captured before its build started.
+   */
+  protected function store(string $cid, int $source_id, array $data, array $generation): void {
+    if (!$this->hasCacheTable()) {
+      return;
+    }
+    $this->database->merge(self::CACHE_TABLE)->key('cid', $cid)->fields([
+      'source' => $source_id,
+      'data' => serialize(['generation' => $generation, 'data' => $data]),
+      'created' => time(),
+    ])->execute();
+  }
+
+  /**
+   * Whether the deploy's database update has run.
+   */
+  public function hasCacheTable(): bool {
+    return $this->cacheTableExists ??= $this->database->schema()->tableExists(self::CACHE_TABLE);
+  }
+
+  /**
+   * Clears cached rows and changes their generations in the same transaction.
+   *
+   * Generations survive even when no data rows exist. An overlapping builder
+   * may finish writing old rows, but readers reject their old generation.
+   *
+   * @param int[]|null $source_ids
+   *   Source node IDs, or NULL for every source.
+   */
+  public function invalidate(?array $source_ids = NULL): void {
+    if ($source_ids === []) {
+      return;
+    }
+    $source_ids = $source_ids === NULL ? NULL : array_values(array_unique(array_map('intval', $source_ids)));
+    $tags = $source_ids === NULL ? ['lehigh_source_browser']
+      : array_map(static fn(int $id): string => 'lehigh_source_browser:' . $id, $source_ids);
+    $this->descendants = [];
+    if (!$this->hasCacheTable()) {
+      Cache::invalidateTags($tags);
+      return;
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $query = $this->database->delete(self::CACHE_TABLE);
+      if ($source_ids !== NULL) {
+        $query->condition('source', $source_ids, 'IN');
+      }
+      $query->execute();
+      foreach ($source_ids ?? [0] as $id) {
+        $this->database->merge(self::CACHE_TABLE)->key('cid', 'generation:' . $id)->fields([
+          'source' => $id,
+          'data' => bin2hex(random_bytes(16)),
+          'created' => time(),
+        ])->execute();
+      }
+      // Core defers tag invalidation until the surrounding transaction commits.
+      Cache::invalidateTags($tags);
+    }
+    catch (\Throwable $exception) {
+      $transaction->rollBack();
+      throw $exception;
+    }
+  }
+
+  /**
+   * Seeds all shared rows, without building URLs, files, thumbnails or viewers.
+   */
+  public function warmCache(NodeInterface $source): array {
+    if (!$this->hasCacheTable()) {
+      throw new \RuntimeException('Run drush updb before warming the source-browser cache.');
+    }
+    $started = microtime(TRUE);
+    $issues = $this->getIssueSummaries($source);
+    foreach (array_keys($issues) as $id) {
+      $this->getIssueItemIds((int) $id);
+      $this->getIssuePageSummaries((int) $id);
+    }
+    $subjects = $references = 0;
+    $letters = $this->getSubjectIndexLetters($source);
+    foreach ($letters as $letter) {
+      $entries = $this->getSubjectIndexEntries($source, $letter);
+      $subjects += count($entries);
+      foreach ($entries as $entry) {
+        foreach ($entry['groups'] as $group) {
+          $references += count($group['hits']);
+        }
+      }
+    }
+    $owners = array_unique([(int) $source->id(), ...array_keys($issues)]);
+    $size = $this->database->select(self::CACHE_TABLE, 'c')
+      ->condition('source', $owners, 'IN')->condition('cid', 'generation:%', 'NOT LIKE');
+    $size->addExpression('COALESCE(SUM(LENGTH(c.data)), 0)', 'bytes');
+    $bytes = (int) $size->execute()->fetchField();
+    $this->descendants = [];
+    return [
+      'issues' => count($issues),
+      'letters' => count($letters),
+      'subjects' => $subjects,
+      'references' => $references,
+      'bytes' => $bytes,
+      'seconds' => round(microtime(TRUE) - $started, 3),
+    ];
+  }
+
+  /**
+   * Clears sources containing a node whose browser-relevant data changed.
+   *
+   * Ingest, derivative and thumbnail saves that leave the watched fields
+   * alone keep the cache. A moved node clears its old and new sources.
+   */
+  public function invalidateForNode(NodeInterface $node, ?NodeInterface $original = NULL): void {
+    if ($original) {
+      $changed = FALSE;
+      foreach (self::WATCHED_FIELDS as $field) {
+        if ($node->hasField($field) && !$node->get($field)->equals($original->get($field))) {
+          $changed = TRUE;
+          break;
+        }
+      }
+      if (!$changed) {
+        return;
+      }
+    }
+    $frontier = [(int) $node->id()];
+    foreach ([$node, $original] as $version) {
+      if ($version && $version->hasField('field_member_of')) {
+        foreach ($version->get('field_member_of') as $item) {
+          $frontier[] = (int) $item->target_id;
+        }
+      }
+    }
+    // Walk up the hierarchy; cached sources are among the ancestors.
+    $seen = [];
+    while ($frontier = array_values(array_diff(array_unique($frontier), array_keys($seen)))) {
+      foreach ($frontier as $id) {
+        $seen[$id] = TRUE;
+      }
+      $frontier = array_map('intval', $this->database->select('node__field_member_of', 'm')
+        ->fields('m', ['field_member_of_target_id'])->condition('entity_id', $frontier, 'IN')
+        ->condition('deleted', 0)->execute()->fetchCol());
+    }
+    $this->invalidate(array_keys($seen));
+  }
+
+  /**
+   * Loads one viewable, published node.
+   */
+  public function loadNode(int $nid): ?NodeInterface {
+    return $this->loadNodesByIds([$nid])[$nid] ?? NULL;
+  }
 
   /**
    * Returns source collections flagged for the browser.
@@ -130,15 +568,91 @@ final class JournalBrowserRepository {
    *   Entries and pages keyed by node ID.
    */
   public function getIssueItems(NodeInterface $issue): array {
-    $nodes = $this->getDescendants($issue);
-    $pages = array_filter($nodes, fn(NodeInterface $node): bool => $this->getModel($node) === 'Page');
-    $entries = array_diff_key($nodes, $pages);
+    $ids = $this->getIssueItemIds((int) $issue->id());
+    $pages = $this->loadNodesByIds($ids['pages']);
+    $entries = $this->loadNodesByIds($ids['entries']);
     uasort($pages, function (NodeInterface $a, NodeInterface $b): int {
       $weight_a = $a->hasField('field_weight') ? (float) $a->get('field_weight')->value : 0;
       $weight_b = $b->hasField('field_weight') ? (float) $b->get('field_weight')->value : 0;
       return ($weight_a <=> $weight_b) ?: strnatcasecmp($this->getPartDetail($a, 'page')['number'], $this->getPartDetail($b, 'page')['number']) ?: strnatcasecmp($a->label(), $b->label());
     });
     return ['entries' => $entries, 'pages' => $pages];
+  }
+
+  /**
+   * Published item IDs are shared; loaded entities and file access are not.
+   *
+   * Index requests only need these IDs to decide which tabs are available.
+   *
+   * @return array{pages: int[], entries: int[]}
+   *   IDs owned by the issue, so descendant edits invalidate this row too.
+   */
+  public function getIssueItemIds(int $issue_id): array {
+    return $this->cached('items:' . $issue_id, $issue_id, function () use ($issue_id): array {
+      $ids = $this->getDescendantIds($issue_id);
+      $pages = array_values(array_unique($this->filterNodeIdsByModel($ids, ['Page'])));
+      // Match getIssueItems() ordering without loading every page entity.
+      $ordering = [];
+      foreach (array_chunk($pages, 1000) as $chunk) {
+        $query = $this->database->select('node_field_data', 'n');
+        $query->leftJoin('node__field_weight', 'w', 'w.entity_id = n.nid AND w.deleted = 0 AND w.langcode = n.langcode');
+        $query->leftJoin('node__field_part_detail', 'p', "p.entity_id = n.nid AND p.deleted = 0 AND p.langcode = n.langcode AND p.field_part_detail_type = 'page'");
+        $query->fields('n', ['nid', 'title'])->fields('w', ['field_weight_value'])
+          ->fields('p', ['field_part_detail_number'])->condition('n.nid', $chunk, 'IN')
+          ->condition('n.default_langcode', 1)->orderBy('p.delta');
+        foreach ($query->execute() as $row) {
+          $ordering[(int) $row->nid] ??= $row;
+        }
+      }
+      uasort($ordering, static fn(object $a, object $b): int =>
+        ((float) $a->field_weight_value <=> (float) $b->field_weight_value)
+        ?: strnatcasecmp((string) $a->field_part_detail_number, (string) $b->field_part_detail_number)
+        ?: strnatcasecmp($a->title, $b->title));
+      $pages = array_keys($ordering);
+      return ['pages' => $pages, 'entries' => array_values(array_diff($ids, $pages))];
+    });
+  }
+
+  /**
+   * Shared page labels for the complete selector, without loading entities.
+   */
+  public function getIssuePageSummaries(int $issue_id): array {
+    return $this->cached('page-labels:' . $issue_id, $issue_id, function () use ($issue_id): array {
+      $ids = $this->getIssueItemIds($issue_id)['pages'];
+      $summaries = [];
+      foreach (array_chunk($ids, 1000) as $chunk) {
+        $query = $this->database->select('node_field_data', 'n');
+        $query->leftJoin('node__field_part_detail', 'p', "p.entity_id = n.nid AND p.deleted = 0 AND p.langcode = n.langcode AND p.field_part_detail_type = 'page'");
+        $query->fields('n', ['nid', 'title'])->fields('p', ['field_part_detail_number', 'field_part_detail_title'])
+          ->condition('n.nid', $chunk, 'IN')->condition('n.default_langcode', 1)->condition('n.status', 1)->orderBy('p.delta');
+        foreach ($query->execute() as $row) {
+          $id = (int) $row->nid;
+          $summaries[$id] ??= [
+            'nid' => $id,
+            'title' => $row->title,
+            'page_label' => (string) ($row->field_part_detail_number ?: $row->field_part_detail_title),
+          ];
+        }
+      }
+      return array_replace(array_intersect_key(array_flip($ids), $summaries), $summaries);
+    });
+  }
+
+  /**
+   * Loads a bounded page batch, preserving the cached browse order.
+   */
+  public function loadPageBatch(array $page_ids, int $selected, int $size = 25): array {
+    $position = array_search($selected, $page_ids, TRUE);
+    $offset = intdiv($position === FALSE ? 0 : $position, $size) * $size;
+    $ids = array_slice($page_ids, $offset, $size);
+    $nodes = $this->loadNodesByIds($ids);
+    $pages = [];
+    foreach ($ids as $id) {
+      if (isset($nodes[$id])) {
+        $pages[$id] = $nodes[$id];
+      }
+    }
+    return $pages;
   }
 
   /**
@@ -167,14 +681,17 @@ final class JournalBrowserRepository {
   }
 
   /**
-   * Walks accessible relationships, guarding against cycles and missing levels.
+   * Walks published relationships, guarding against cycles and missing levels.
    */
   protected function getDescendantIds(int $source_id): array {
     $seen = [$source_id => TRUE];
     $frontier = [$source_id];
     while ($frontier) {
-      $children = $this->entityTypeManager->getStorage('node')->getQuery()
-        ->accessCheck(TRUE)->condition('status', 1)->condition('field_member_of', $frontier, 'IN')->execute();
+      $query = $this->database->select('node__field_member_of', 'm')->distinct();
+      $query->innerJoin('node_field_data', 'n', 'n.nid = m.entity_id');
+      $children = $query->fields('m', ['entity_id'])->condition('m.deleted', 0)
+        ->condition('n.status', 1)->condition('n.default_langcode', 1)
+        ->condition('m.field_member_of_target_id', $frontier, 'IN')->execute()->fetchCol();
       $frontier = [];
       foreach ($children as $id) {
         $id = (int) $id;
@@ -303,73 +820,6 @@ final class JournalBrowserRepository {
   }
 
   /**
-   * Lists subject terms without loading every page or every curated range.
-   */
-  public function getSubjectCatalog(NodeInterface $source): array {
-    $ids = $this->getDescendantIds((int) $source->id());
-    if (!$ids) {
-      return [];
-    }
-    $tids = [];
-    foreach ($this->subjectFields() as $field) {
-      $table = 'node__' . $field;
-      if ($this->database->schema()->tableExists($table)) {
-        $found = $this->database->select($table, 's')->distinct()
-          ->fields('s', [$field . '_target_id'])->condition('entity_id', $ids, 'IN')
-          ->condition('deleted', 0)->execute()->fetchCol();
-        $tids = array_merge($tids, $found);
-      }
-    }
-    $this->access->track(new CacheableMetadata(['tags' => ['lehigh_source_index_entry_list']]));
-    if ($this->database->schema()->tableExists('lehigh_source_index_entry')) {
-      $found = $this->database->select('lehigh_source_index_entry', 'i')->distinct()
-        ->fields('i', ['subject'])->condition('source', (int) $source->id())
-        ->condition('page', $ids, 'IN')->condition('issue', $ids, 'IN')->execute()->fetchCol();
-      $tids = array_merge($tids, $found);
-    }
-    $index = [];
-    $terms = $this->entityTypeManager->getStorage('taxonomy_term')->loadMultiple(array_unique($tids));
-    foreach ($terms as $term) {
-      if (!$this->access->canView($term)) {
-        continue;
-      }
-      $letter = mb_strtoupper(mb_substr($term->label(), 0, 1));
-      $letter = preg_match('/^[A-Z]$/', $letter) ? $letter : '#';
-      $index[$letter][] = [
-        'tid' => (int) $term->id(),
-        'title' => $term->label(),
-        'url' => $term->toUrl()->toString(),
-        'hits' => [],
-      ];
-    }
-    ksort($index);
-    foreach ($index as &$terms) {
-      usort($terms, static fn(array $a, array $b): int => strnatcasecmp($a['title'], $b['title']));
-    }
-    return $index;
-  }
-
-  /**
-   * Loads only pages that reference the requested subject.
-   */
-  public function getSubjectNodes(NodeInterface $source, int $tid): array {
-    $ids = $this->getDescendantIds((int) $source->id());
-    if (!$ids) {
-      return [];
-    }
-    $query = $this->entityTypeManager->getStorage('node')->getQuery()->accessCheck(TRUE)
-      ->condition('status', 1)->condition('nid', $ids, 'IN');
-    $group = $query->orConditionGroup();
-    foreach ($this->subjectFields() as $field) {
-      if ($this->database->schema()->tableExists('node__' . $field)) {
-        $group->condition($field, $tid);
-      }
-    }
-    $query->condition($group);
-    return $this->loadNodesByIds(array_values($query->execute()));
-  }
-
-  /**
    * Subject reference fields included in native and curated browsing.
    */
   protected function subjectFields(): array {
@@ -388,9 +838,8 @@ final class JournalBrowserRepository {
         continue;
       }
       $query = $this->entityTypeManager->getStorage('media')->getQuery()->accessCheck(TRUE)
-        ->condition('status', 1)->condition('field_media_of', $node->id());
-      $query->condition($query->orConditionGroup()
-        ->condition('bundle', 'extracted_text')->condition('field_media_use', 20));
+        ->condition('status', 1)->condition('field_media_of', $node->id())
+        ->condition('field_media_use', self::TRANSCRIPTION_USE);
       foreach ($this->entityTypeManager->getStorage('media')->loadMultiple($query->execute()) as $media) {
         if ($this->access->canView($media) && $this->downloadResolver->getFile($media)) {
           return TRUE;
@@ -455,55 +904,7 @@ final class JournalBrowserRepository {
   }
 
   /**
-   * Reads migrated ranges, checking each referenced entity before output.
-   */
-  public function getCuratedIndex(NodeInterface $source, ?int $tid = NULL): array {
-    $this->access->track(new CacheableMetadata(['tags' => ['lehigh_source_index_entry_list']]));
-    if (!$this->database->schema()->tableExists('lehigh_source_index_entry')) {
-      return [];
-    }
-    $query = $this->database->select('lehigh_source_index_entry', 'i')->fields('i')
-      ->condition('source', (int) $source->id())->orderBy('volume')->orderBy('start_page');
-    if ($tid !== NULL) {
-      $query->condition('subject', $tid);
-    }
-    $rows = $query->execute()->fetchAll();
-    $node_ids = [];
-    $term_ids = [];
-    foreach ($rows as $row) {
-      $node_ids[$row->page] = $row->page;
-      $node_ids[$row->issue] = $row->issue;
-      $term_ids[$row->subject] = $row->subject;
-    }
-    $nodes = $this->entityTypeManager->getStorage('node')->loadMultiple($node_ids);
-    $terms = $this->entityTypeManager->getStorage('taxonomy_term')->loadMultiple($term_ids);
-    $index = [];
-    foreach ($rows as $row) {
-      $page = $nodes[$row->page] ?? NULL;
-      $issue = $nodes[$row->issue] ?? NULL;
-      $term = $terms[$row->subject] ?? NULL;
-      if (!$page instanceof NodeInterface || !$issue instanceof NodeInterface || !$term
-        || !$this->access->canView($page) || !$this->access->canView($issue) || !$this->access->canView($term)
-        || !$this->isDescendantOf($page, $issue) || !$this->isDescendantOf($issue, $source)) {
-        continue;
-      }
-      $tid = (int) $term->id();
-      $index[$tid] ??= ['tid' => $tid, 'title' => $term->label(), 'url' => $term->toUrl()->toString(), 'hits' => []];
-      $range = $row->start_page == $row->end_page ? (string) $row->start_page : $row->start_page . '–' . $row->end_page;
-      $index[$tid]['hits'][] = [
-        'nid' => (int) $page->id(),
-        'issue' => (int) $issue->id(),
-        'page_label' => $range,
-        'volume' => (string) $row->volume,
-        'title' => 'Vol. ' . $row->volume . ', ' . ($row->start_page == $row->end_page ? 'p. ' : 'pp. ') . $range,
-        'url' => $page->toUrl()->toString(),
-      ];
-    }
-    return $index;
-  }
-
-  /**
-   * Returns attached extracted-text media for the given nodes.
+   * Returns curated transcription media (not OCR) for the given nodes.
    *
    * @param \Drupal\node\NodeInterface[] $nodes
    *   Nodes to inspect.
@@ -519,9 +920,8 @@ final class JournalBrowserRepository {
 
     $media_storage = $this->entityTypeManager->getStorage('media');
     $query = $media_storage->getQuery()->condition('field_media_of', $node_ids, 'IN')
+      ->condition('field_media_use', self::TRANSCRIPTION_USE)
       ->condition('status', 1)->accessCheck(TRUE)->sort('name');
-    $query->condition($query->orConditionGroup()
-      ->condition('bundle', 'extracted_text')->condition('field_media_use', 20));
     $mids = $query->execute();
     if (!$mids) {
       return [];
@@ -533,7 +933,6 @@ final class JournalBrowserRepository {
     }
 
     $transcriptions = [];
-    $preferred = [];
     /** @var \Drupal\media\MediaInterface[] $media_items */
     $media_items = $media_storage->loadMultiple($mids);
     foreach ($media_items as $media) {
@@ -546,16 +945,14 @@ final class JournalBrowserRepository {
         continue;
       }
       $nid = (int) $parent->id();
-      $is_preferred = $media->hasField('field_media_use') && in_array(20, array_column($media->get('field_media_use')->getValue(), 'target_id'));
-      if ($is_preferred && empty($preferred[$nid])) {
-        $transcriptions[$nid] = [];
-        $preferred[$nid] = TRUE;
-      }
-      if (!$is_preferred && !empty($preferred[$nid])) {
-        continue;
-      }
       $is_pdf = $file && ($file->getMimeType() === 'application/pdf'
         || strtolower(pathinfo($file->getFileUri(), PATHINFO_EXTENSION)) === 'pdf');
+      $text = $is_pdf ? '' : $this->readTextFile($file);
+      $unavailable = !$is_pdf && ($text === NULL || trim($text) === '');
+      if ($unavailable) {
+        // A storage repair may restore the bytes without saving the entity.
+        $this->access->track((new CacheableMetadata())->setCacheMaxAge(0));
+      }
       $transcriptions[$nid][] = [
         'mid' => (int) $media->id(),
         'title' => $media->label(),
@@ -564,7 +961,8 @@ final class JournalBrowserRepository {
         'url' => $media->toUrl()->toString(),
         'file_url' => $file ? $file->createFileUrl(FALSE) : '',
         'is_pdf' => (bool) $is_pdf,
-        'text' => $file && !$is_pdf ? $this->readTextFile($file) : '',
+        'text' => $text ?? '',
+        'unavailable' => $unavailable,
         'truncated' => $file && !$is_pdf && $file->getSize() > 100000,
       ];
     }
@@ -693,7 +1091,7 @@ final class JournalBrowserRepository {
       $search->sort('search_api_relevance', 'DESC');
 
       $result_set = $search->execute();
-      $this->access->track(new CacheableMetadata(['tags' => ['search_api_list']]));
+      $this->access->track((new CacheableMetadata())->setCacheTags(['search_api_list']));
       $result_set->preLoadResultItems();
       $results = [];
       foreach ($result_set->getResultItems() as $item) {
@@ -874,20 +1272,20 @@ final class JournalBrowserRepository {
   /**
    * Reads a bounded text preview from a file when it is plain text.
    */
-  protected function readTextFile(FileInterface $file): string {
+  protected function readTextFile(FileInterface $file): ?string {
     $uri = $file->getFileUri();
     $extension = strtolower(pathinfo($uri, PATHINFO_EXTENSION));
-    if (!in_array($extension, ['txt', 'text', 'hocr', 'html', 'htm'], TRUE)) {
-      return '';
+    if (!str_starts_with($file->getMimeType(), 'text/') && !in_array($extension, ['txt', 'text', 'hocr', 'html', 'htm'], TRUE)) {
+      return NULL;
     }
 
     $text = @file_get_contents($uri, FALSE, NULL, 0, 100000);
     if ($text === FALSE) {
-      return '';
+      return NULL;
     }
 
-    if (in_array($extension, ['txt', 'text'], TRUE)) {
-      return trim($text);
+    if (!in_array($extension, ['hocr', 'html', 'htm'], TRUE) && $file->getMimeType() !== 'text/html') {
+      return $text;
     }
     return trim(strip_tags(preg_replace('/<\/(p|div|br|li)>/i', "\n", $text)));
   }

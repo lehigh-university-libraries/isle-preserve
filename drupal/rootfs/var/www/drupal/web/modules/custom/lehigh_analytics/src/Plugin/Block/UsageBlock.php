@@ -100,7 +100,7 @@ final class UsageBlock extends BlockBase implements ContainerFactoryPluginInterf
   }
 
   /**
-   * Resolves only actual collection nodes; missing context never means all data.
+   * Resolves collection nodes; missing context never means all data.
    */
   private function currentCollection(): ?NodeInterface {
     $node = $this->routeMatch->getParameter('node');

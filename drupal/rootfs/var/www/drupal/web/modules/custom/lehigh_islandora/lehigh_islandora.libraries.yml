@@ -58,4 +58,4 @@ source-browser:
     - core/drupal
     - core/once
     - core/drupalSettings
-    - islandora_mirador/viewer
+    - lehigh/node

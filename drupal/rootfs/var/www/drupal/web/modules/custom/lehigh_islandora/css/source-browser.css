@@ -44,8 +44,9 @@
 .source-browser__page-controls > div { flex: 1 1 12rem; min-width: 0; }
 .source-browser__neighbors, .source-browser__letters { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; margin: .75rem 0; }
 .source-browser__letters { justify-content: start; }
-.source-browser__index-term { border-bottom: 1px solid #d8d8d8; padding: .5rem 0; }
-.source-browser__index-term summary { cursor: pointer; }
+.source-browser__index-term { margin: 0 0 .35rem; padding-left: 1.5rem; text-indent: -1.5rem; }
+.source-browser__index-heading { font-weight: 600; }
+.source-browser__index-volume { font-style: italic; }
 .source-browser__viewer { border: 1px solid #d8d8d8; padding: .75rem; }
 .source-browser__metadata { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr); gap: .5rem 1rem; }
 .source-browser__metadata dd { margin: 0; }
@@ -105,7 +106,6 @@
   animation: source-browser-spin .8s linear infinite;
 }
 .source-browser--updated { animation: source-browser-fade .2s ease; }
-.source-browser__index-term h4 { font-size: 1rem; margin: .25rem 0; }
 @keyframes source-browser-spin { to { transform: rotate(360deg); } }
 @keyframes source-browser-fade { from { opacity: .45; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
@@ -135,9 +135,7 @@
   --bs-btn-active-bg: #12354c; --bs-btn-active-border-color: #12354c; --bs-btn-focus-shadow-rgb: 18, 53, 76;
 }
 
-.source-browser[data-source-browser] .source-browser__reading { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
-.source-browser[data-source-browser] .source-browser__reading > div { max-height: 75vh; overflow: auto; }
-.source-browser[data-source-browser] .source-browser__transcription-pdf { width: 100%; height: 65vh; border: 1px solid #ccc; }
+.source-browser[data-source-browser] .source-browser__transcription-pdf iframe { width: 100%; height: 65vh; border: 1px solid #ccc; }
 .source-browser[data-source-browser] .form-select { min-height: 50px; border: 1px solid #502d0e; }
 .source-browser[data-source-browser] .source-browser__toolbar button { min-height: 50px; }
 .source-browser[data-source-browser] a { text-decoration: underline; }
@@ -146,7 +144,3 @@
 .source-browser[data-source-browser] .btn-primary:hover,
 .source-browser[data-source-browser] .btn-primary:focus,
 .source-browser[data-source-browser] .btn-primary:active { color: #fff; background-color: #502d0e; border-color: #502d0e; text-decoration: none; }
-@media (max-width: 767px) {
-  .source-browser[data-source-browser] .source-browser__reading { grid-template-columns: 1fr; }
-  .source-browser[data-source-browser] .source-browser__reading > div { max-height: none; }
-}

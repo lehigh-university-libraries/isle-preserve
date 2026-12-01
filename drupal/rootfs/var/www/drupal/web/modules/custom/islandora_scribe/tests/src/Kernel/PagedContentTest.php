@@ -276,7 +276,7 @@ final class PagedContentTest extends KernelTestBase {
   }
 
   /**
-   * Tests that the PDF action only supplies the microservice upload destination.
+   * Tests that PDF requests return only the upload destination.
    */
   public function testPdfNodeRequestReturnsTheOriginalFileDestination(): void {
     $this->integration->bookCallback($this->correlation($this->bookRequest()));

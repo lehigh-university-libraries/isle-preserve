@@ -42,6 +42,7 @@ final class BrowserTargetResolver {
     $view->execute();
     $canvases = [];
     $position = 0;
+    $canvas_base = substr(Url::fromUserInput('/node/' . $issue->id() . '/canvas/0', ['absolute' => TRUE])->toString(), 0, -1);
     foreach ($view->result as $row) {
       $media = $row->_entity ?? NULL;
       if (!$media instanceof MediaInterface || !$this->access->canView($media)) {
@@ -55,12 +56,12 @@ final class BrowserTargetResolver {
       }
       $parents = $media->get('field_media_of')->referencedEntities();
       foreach ($parents as $page) {
-        if (!$page instanceof NodeInterface || !$this->access->canReadFiles($page)) {
+        if (!$page instanceof NodeInterface || !$this->access->canReadFiles($page, [(int) $issue->id() => TRUE])) {
           continue;
         }
         ++$position;
         $canvases[(int) $page->id()] ??= [
-          'canvas' => Url::fromUserInput('/node/' . $issue->id() . '/canvas/' . $media->id(), ['absolute' => TRUE])->toString(),
+          'canvas' => $canvas_base . $media->id(),
           'page_number' => $position,
         ];
         break;
@@ -71,20 +72,27 @@ final class BrowserTargetResolver {
   }
 
   /**
-   * Finds the nearest ancestor among the source's selectable issues.
+   * Finds the nearest ancestor ID among the source's selectable issues.
+   *
+   * @param \Drupal\node\NodeInterface $node
+   *   The node to place.
+   * @param array<int, mixed> $issues
+   *   Anything keyed by issue node ID.
+   * @param array<int, bool> $seen
+   *   Visited node IDs, guarding against cycles.
    */
-  public function getIssue(NodeInterface $node, array $issues, array $seen = []): ?NodeInterface {
+  public function getIssueId(NodeInterface $node, array $issues, array $seen = []): ?int {
     $id = (int) $node->id();
     if (isset($seen[$id]) || !$this->access->canView($node)) {
       return NULL;
     }
     if (isset($issues[$id])) {
-      return $issues[$id];
+      return $id;
     }
     $seen[$id] = TRUE;
     if ($node->hasField('field_member_of')) {
       foreach ($node->get('field_member_of')->referencedEntities() as $parent) {
-        if ($parent instanceof NodeInterface && ($issue = $this->getIssue($parent, $issues, $seen))) {
+        if ($parent instanceof NodeInterface && ($issue = $this->getIssueId($parent, $issues, $seen))) {
           return $issue;
         }
       }

@@ -25,21 +25,6 @@ lehigh_islandora.source_browser_landing:
     _title_callback: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::landingTitle'
   requirements:
     _permission: "access content"
-    _role: "authenticated"
-
-lehigh_islandora.source_browser:
-  path: "/browse-source/{node}"
-  defaults:
-    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::legacy'
-    _title_callback: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::title'
-  requirements:
-    _permission: "access content"
-    _role: "authenticated"
-    _entity_access: "node.view"
-  options:
-    parameters:
-      node:
-        type: entity:node
 
 lehigh_islandora.source_browser_json:
   path: "/api/v1/source-browser/{node}"
@@ -48,7 +33,6 @@ lehigh_islandora.source_browser_json:
     _title: "Source Browser"
   requirements:
     _permission: "access content"
-    _role: "authenticated"
     _entity_access: "node.view"
   options:
     parameters:
@@ -61,7 +45,6 @@ lehigh_islandora.source_browser_transcription:
     _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::transcription'
   requirements:
     _permission: "access content"
-    _role: "authenticated"
     _entity_access: "node.view"
     issue_id: '\d+'
     page_id: '\d+'
@@ -77,7 +60,6 @@ lehigh_islandora.source_browser_search:
     _title: "Source Browser Search"
   requirements:
     _permission: "access content"
-    _role: "authenticated"
     _entity_access: "node.view"
   options:
     parameters:
@@ -91,7 +73,6 @@ lehigh_islandora.source_browser_index:
     _title: "Source Browser Index"
   requirements:
     _permission: "access content"
-    _role: "authenticated"
     _entity_access: "node.view"
   options:
     parameters:
@@ -104,7 +85,6 @@ lehigh_islandora.source_browser_index_hits:
     _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::index'
   requirements:
     _permission: "access content"
-    _role: "authenticated"
     _entity_access: "node.view"
     term_id: '\d+'
   options:
@@ -119,7 +99,6 @@ lehigh_islandora.source_browser_downloads:
     _title: "Source Browser Downloads"
   requirements:
     _permission: "access content"
-    _role: "authenticated"
     _entity_access: "node.view"
   options:
     parameters:

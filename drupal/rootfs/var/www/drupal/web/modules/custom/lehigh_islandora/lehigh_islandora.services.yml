@@ -58,3 +58,7 @@ services:
   lehigh_islandora.source_browser.importer:
     class: Drupal\lehigh_islandora\JournalBrowser\SourceBrowserImporter
     arguments: ['@entity_type.manager', '@lehigh_islandora.journal_browser.repository', '@database', '@file.repository', '@file_system', '@http_client']
+  lehigh_islandora.source_browser.page_cache_policy:
+    class: Drupal\lehigh_islandora\Cache\SourceBrowserPageCachePolicy
+    tags:
+      - { name: page_cache_response_policy }

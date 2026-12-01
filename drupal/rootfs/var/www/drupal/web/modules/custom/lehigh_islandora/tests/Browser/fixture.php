@@ -129,6 +129,8 @@ foreach ([1, 2] as $volume_number) {
     $create('media', [
       'bundle' => 'extracted_text',
       'name' => 'Fixture page transcription',
+      // Readers see curated transcriptions (media use 20), never OCR.
+      'field_media_use' => 20,
       'status' => 1,
       'field_media_of' => $page->id(),
       'field_media_file' => $file->id(),

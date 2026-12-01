@@ -11,7 +11,6 @@ use Drupal\lehigh_islandora\JournalBrowser\JournalBrowserBuilder;
 use Drupal\lehigh_islandora\JournalBrowser\JournalBrowserRepository;
 use Drupal\node\NodeInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
-use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -41,27 +40,10 @@ final class SourceBrowserController extends ControllerBase {
   }
 
   /**
-   * Supplies the source-specific route title.
-   */
-  public function title(NodeInterface $node): string {
-    return $node->label();
-  }
-
-  /**
    * Supplies the landing route title.
    */
   public function landingTitle(): string {
     return (string) $this->t('Pfaffs');
-  }
-
-  /**
-   * Preserves shared query state on the source-specific entry point.
-   */
-  public function legacy(NodeInterface $node, Request $request): RedirectResponse {
-    $this->assertSource($node);
-    return $this->redirect('lehigh_islandora.source_browser_landing', [], [
-      'query' => ['source' => (int) $node->id()] + $request->query->all(),
-    ]);
   }
 
   /**
@@ -93,12 +75,12 @@ final class SourceBrowserController extends ControllerBase {
     $browser = $this->builder->build($node);
     $selected = $browser['selected_issue'];
     $viewer = [];
-    if ($selected && $selected['can_view']) {
+    if ($browser['tab'] === 'pages' && $selected && $selected['can_view']) {
       $viewer = [
         '#theme' => 'mirador',
         '#mirador_view_id' => 'mirador_' . $selected['nid'],
         '#iiif_manifest_url' => $selected['manifest_url'],
-        '#thumbnail_navigation_position' => $browser['tab'] === 'transcription' ? 'far-bottom' : 'far-right',
+        '#thumbnail_navigation_position' => 'far-right',
         '#window_config' => [
           'canvasId' => $selected['selected_page']['canvas'] ?? '',
           'sideBarOpen' => FALSE,
@@ -110,13 +92,24 @@ final class SourceBrowserController extends ControllerBase {
         ],
       ];
     }
+    if ($browser['tab'] === 'transcription' && $browser['selected_issue']) {
+      foreach ($browser['selected_issue']['transcriptions'] as &$transcript) {
+        if ($transcript['is_pdf']) {
+          $media = $this->entityTypeManager()->getStorage('media')->load($transcript['mid']);
+          if ($media) {
+            $transcript['pdf_viewer'] = $this->entityTypeManager()->getViewBuilder('media')->view($media, 'pdfjs');
+          }
+        }
+      }
+      unset($transcript);
+    }
     $build = [
       '#theme' => 'lehigh_source_browser',
       '#browser' => $browser,
       '#selected_issue_viewer' => $viewer,
       '#attached' => [
         'library' => ['lehigh_islandora/source-browser'],
-        // Loading these on every tab lets AJAX enter the viewer without reload.
+        // Keep AJAX settings well-formed on tabs without a viewer.
         'drupalSettings' => ['mirador' => ['viewers' => []]],
       ],
     ];
@@ -152,7 +145,7 @@ final class SourceBrowserController extends ControllerBase {
       throw new NotFoundHttpException();
     }
     $data = [
-      'transcriptions' => $this->repository->getTranscriptions([$page]),
+      'transcriptions' => $this->repository->getTranscriptions([$page, $issue]),
     ];
     return (new CacheableJsonResponse($data))->addCacheableDependency($this->browserAccess->getCacheability());
   }
@@ -178,16 +171,13 @@ final class SourceBrowserController extends ControllerBase {
    */
   public function index(NodeInterface $node, ?int $term_id = NULL): CacheableJsonResponse {
     $this->assertSource($node);
-    $index = $this->builder->buildIndex($node, NULL, $term_id);
+    $index = $this->builder->buildIndex($node, $term_id);
     if ($term_id !== NULL) {
-      foreach ($index as $terms) {
-        foreach ($terms as $term) {
-          if ($term['tid'] === $term_id) {
-            return (new CacheableJsonResponse($term))->addCacheableDependency($this->browserAccess->getCacheability());
-          }
-        }
+      $entry = $index ? reset($index)[0] : NULL;
+      if (!$entry) {
+        throw new NotFoundHttpException();
       }
-      throw new NotFoundHttpException();
+      return (new CacheableJsonResponse($entry))->addCacheableDependency($this->browserAccess->getCacheability());
     }
     return (new CacheableJsonResponse($index))->addCacheableDependency($this->browserAccess->getCacheability());
   }

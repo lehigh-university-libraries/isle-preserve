@@ -78,11 +78,11 @@
             {% endif %}
           {% endfor %}
         </nav>
-        {% if selected.pages %}
+        {% if selected.page_navigation %}
           <form class="source-browser__page-controls" action="{{ browser.source.browse_url }}" method="get" data-source-browser-page-form>
             <input type="hidden" name="source" value="{{ browser.source.nid }}"><input type="hidden" name="issue" value="{{ selected.nid }}"><input type="hidden" name="tab" value="{{ browser.tab }}"><input type="hidden" name="q" value="{{ browser.query }}"><input type="hidden" name="scope" value="{{ browser.scope }}">
             <a href="{{ selected.previous_page.navigation_url|default('#') }}" data-source-browser-link data-page-previous aria-label="Previous page"{{ not selected.previous_page ? ' hidden' }}>← Previous page</a>
-            <div><label for="source-browser-page">Page</label><select id="source-browser-page" name="page" class="form-select" data-source-browser-page>{% for item in selected.pages %}<option value="{{ item.nid }}" data-url="{{ item.navigation_url }}" data-canvas="{{ item.canvas|default('') }}"{{ item.active ? ' selected' }}>{{ item.page_label ? 'Page ' ~ item.page_label ~ ' — ' : '' }}{{ item.title }}</option>{% endfor %}</select></div>
+            <div><label for="source-browser-page">Page</label><select id="source-browser-page" name="page" class="form-select" data-source-browser-page>{% for item in selected.page_navigation %}<option value="{{ item.nid }}" data-url="{{ item.navigation_url }}" data-canvas="{{ item.canvas|default('') }}" data-page-number="{{ item.page_number|default('') }}"{{ item.active ? ' selected' }}>{{ item.page_label ? 'Page ' ~ item.page_label ~ ' — ' : '' }}{{ item.title }}</option>{% endfor %}</select></div>
             <noscript><button type="submit" class="btn btn-outline-primary">Go to page</button></noscript>
             <a href="{{ selected.next_page.navigation_url|default('#') }}" data-source-browser-link data-page-next aria-label="Next page"{{ not selected.next_page ? ' hidden' }}>Next page →</a>
           </form>
@@ -92,19 +92,16 @@
             <nav class="source-browser__letters" aria-label="Index letters">{% for letter, url in browser.index_letters %}<a href="{{ url }}" data-source-browser-link{{ browser.letter == letter ? ' aria-current="page"' }}>{{ letter }}</a>{% endfor %}</nav>
             {% for letter, terms in browser.index %}
               {% if terms %}<h3>{{ letter }}</h3>{% endif %}
-              {% for term in terms %}<article class="source-browser__index-term"><h4><a href="{{ term.hits_url }}" data-source-browser-link>{{ term.title }}</a></h4>{% if term.expanded %}
-                {% for group in term.groups %}<p><strong>{{ group.title }}:</strong> {% for hit in group.hits %}<a href="{{ hit.browser_url }}" data-source-browser-link>{{ hit.page_label|default(hit.title) }}</a>{{ not loop.last ? ', ' }}{% endfor %}</p>{% else %}<p>No accessible references are available.</p>{% endfor %}
-              {% endif %}</article>{% endfor %}
+              {% for term in terms %}<p class="source-browser__index-term"><span class="source-browser__index-heading">{{ term.title }}</span>{% for group in term.groups %} <a class="source-browser__index-volume" href="{{ group.browser_url }}" data-source-browser-link>[{{ group.label }}]</a>{% for hit in group.hits %} <a href="{{ hit.browser_url }}" data-source-browser-link>{{ hit.label }}</a>{{ not loop.last ? ',' }}{% endfor %}{{ not loop.last ? ';' }}{% endfor %}</p>{% endfor %}
             {% else %}<p>No subject index metadata is available for this source yet.</p>{% endfor %}
           </section>
         {% elseif browser.tab == 'transcription' %}
-          <div class="source-browser__reading"><section class="source-browser__viewer" aria-label="Page viewer">{% if selected_issue_viewer %}{{ selected_issue_viewer }}{% else %}<p>No viewer is available for this item.</p>{% endif %}</section>
           <div data-source-browser-transcripts>{% for transcript in selected.transcriptions %}
-            <article>{% if transcript.is_pdf and transcript.file_url %}
-              <iframe class="source-browser__transcription-pdf" src="{{ transcript.file_url }}#view=FitH" title="{{ 'PDF transcription: @title'|t({'@title': transcript.node_title}) }}"></iframe>
+            <article>{% if transcript.unavailable %}<p>This transcription file is currently unavailable.</p>{% elseif transcript.is_pdf and transcript.file_url %}
+              <div class="source-browser__transcription-pdf">{{ transcript.pdf_viewer }}</div>
               <p><a href="{{ transcript.file_url }}">Open or download the PDF transcription</a></p>
             {% else %}<div class="source-browser__transcription">{{ transcript.text }}</div>{% endif %}{% if transcript.truncated %}<p>This preview is shortened. <a href="{{ transcript.file_url }}">Download the full transcription</a>.</p>{% endif %}</article>
-          {% else %}<p>No transcription is available for this page or document.</p>{% endfor %}</div></div>
+          {% else %}<p>No transcription is available for this page or document.</p>{% endfor %}</div>
         {% elseif browser.tab == 'about' %}
           {% if page %}<h3>Page-level description</h3>{{ _self.metadata(page) }}{% endif %}
           <h3>Volume / document description</h3>{{ _self.metadata(selected) }}
@@ -112,6 +109,7 @@
           {% for item in selected.entries %}<article class="source-browser__row"><h3><a href="{{ item.browser_url }}" data-source-browser-link>{{ item.title }}</a></h3><p>{{ item.description }}</p><a href="{{ item.url }}">View entry in Islandora</a>{% for download in item.downloads %} · <a href="{{ download.url }}">{{ download.label }}</a>{% endfor %}</article>{% else %}<p>No articles or entries are available.</p>{% endfor %}
         {% else %}
           <section class="source-browser__viewer" aria-label="Page viewer">{% if selected_issue_viewer %}{{ selected_issue_viewer }}{% else %}<p>No viewer is available for this item. Use the Islandora links below for available images and files.</p>{% endif %}</section>
+          {% if selected.previous_pages_url or selected.next_pages_url %}<nav class="source-browser__neighbors" aria-label="Page list"><span>Pages {{ selected.page_range }}</span>{% if selected.previous_pages_url %}<a href="{{ selected.previous_pages_url }}" data-source-browser-link>Previous 25 pages</a>{% endif %}{% if selected.next_pages_url %}<a href="{{ selected.next_pages_url }}" data-source-browser-link>Next 25 pages</a>{% endif %}</nav>{% endif %}
           {% for item in selected.pages %}
             <article class="source-browser__row source-browser__page-row" data-page-id="{{ item.nid }}"{{ item.active ? ' aria-current="page"' }}>
               <div><h3><a href="{{ item.browser_url }}" data-source-browser-link>{{ item.page_label ? 'Page ' ~ item.page_label ~ ' — ' : '' }}{{ item.title }}</a></h3><p>{{ item.description }}</p><a href="{{ item.transcription_url }}" data-source-browser-link>Read transcription</a> · <a href="{{ item.url }}">View in Islandora</a>{% for download in item.downloads %} · <a href="{{ download.url }}">{{ download.label }}</a>{% endfor %}</div>

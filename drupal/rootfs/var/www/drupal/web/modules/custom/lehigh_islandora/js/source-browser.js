@@ -7,16 +7,69 @@
       if (!element.matches('[data-source-browser-status], .source-browser__loading')) element.inert = loading;
     });
   }
+  // Responses stay in this document and are discarded on source/issue/page
+  // changes. These are normal same-origin GETs, warming Drupal's HTML cache.
+  const tabResponses = new Map();
+  let background;
+  async function fetchHtml(url, signal) {
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw new Error('Unable to load browser');
+    return response.text();
+  }
+  function prefetchTabs(browser) {
+    const source = browser.dataset.sourceId;
+    const issue = browser.querySelector('[data-source-browser-issue]')?.value || '';
+    const page = browser.querySelector('.source-browser__toolbar input[name="page"]')?.value || '';
+    const query = browser.querySelector('.source-browser__toolbar input[name="q"]')?.value || '';
+    const searchScope = browser.querySelector('.source-browser__toolbar select[name="scope"]')?.value || 'source';
+    const scope = JSON.stringify([source, issue, page, query, searchScope]);
+    if (!background || background.scope !== scope) {
+      if (background) background.controller.abort();
+      background = { scope, controller: new AbortController() };
+      tabResponses.clear();
+    }
+    const controller = background.controller;
+    const urls = [...browser.querySelectorAll('.source-browser__tabs a:not([aria-current="page"])')]
+      .filter((link) => ['index', 'transcription', 'about'].includes(new URL(link.href).searchParams.get('tab')))
+      .map((link) => link.href);
+    const load = async () => {
+      for (const url of urls) {
+        if (controller.signal.aborted || !browser.isConnected) return;
+        let cached = tabResponses.get(url);
+        if (!cached || cached.expires <= Date.now()) {
+          cached = {
+            expires: Date.now() + 30000,
+            promise: fetchHtml(url, controller.signal).catch(() => null),
+          };
+          tabResponses.set(url, cached);
+        }
+        // One background request at a time; errors leave normal links working.
+        await cached.promise;
+      }
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(load, { timeout: 1500 });
+    else setTimeout(load, 150);
+  }
   async function navigate(browser, url, push = true) {
+    const target = new URL(url, window.location.href);
+    const scope = JSON.stringify(['source', 'issue', 'page', 'q', 'scope'].map((key) => target.searchParams.get(key) || (key === 'scope' ? 'source' : '')));
+    if (background && background.scope !== scope) {
+      background.controller.abort();
+      background = null;
+      tabResponses.clear();
+    }
     if (pending) pending.abort();
     const controller = new AbortController();
     pending = controller;
     setLoading(browser, true);
     browser.querySelector('[data-source-browser-status]').textContent = Drupal.t('Loading…');
     try {
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error('Unable to load browser');
-      const documentNext = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const cached = tabResponses.get(new URL(url, window.location.href).href);
+      let html = cached && cached.expires > Date.now() ? await cached.promise : null;
+      if (controller.signal.aborted) return;
+      if (!html) html = await fetchHtml(url, controller.signal);
+      if (controller.signal.aborted) return;
+      const documentNext = new DOMParser().parseFromString(html, 'text/html');
       const next = documentNext.querySelector('[data-source-browser]');
       if (!next) throw new Error('Missing browser');
       // Use the complete server-rendered state so metadata and viewer stay aligned.
@@ -95,7 +148,6 @@
         const pageSelect = browser.querySelector('[data-source-browser-page]');
         let currentUrl = new URL(window.location.href);
         let changingCanvas = false;
-        let transcriptRequest;
         const initialPage = pageSelect && pageSelect.value;
         const syncPage = (option, historyMode) => {
           pageSelect.value = option.value;
@@ -124,71 +176,12 @@
             else row.removeAttribute('aria-current');
           });
         };
-        const updateTranscription = async (option) => {
-          const panel = browser.querySelector('[data-source-browser-transcripts]');
-          if (!panel) return;
-          if (transcriptRequest) transcriptRequest.abort();
-          const controller = new AbortController();
-          transcriptRequest = controller;
-          panel.setAttribute('aria-busy', 'true');
-          panel.textContent = Drupal.t('Loading transcription…');
-          const issue = browser.querySelector('[data-source-browser-page-form] input[name="issue"]').value;
-          try {
-            const response = await fetch(Drupal.url(`api/v1/source-browser/${browser.dataset.sourceId}/transcription/${issue}/${option.value}`), { signal: controller.signal });
-            if (!response.ok) throw new Error('Unable to load transcription');
-            const data = await response.json();
-            if (controller.signal.aborted || !browser.isConnected) return;
-            panel.replaceChildren();
-            const addText = (parent, tag, text) => {
-              const element = document.createElement(tag);
-              element.textContent = text;
-              parent.append(element);
-              return element;
-            };
-            const addLink = (parent, text, url) => {
-              const link = addText(parent, 'a', text);
-              link.href = url;
-            };
-            if (!data.transcriptions.length) addText(panel, 'p', Drupal.t('No transcription is available for this page or document.'));
-            data.transcriptions.forEach((transcript) => {
-              const article = document.createElement('article');
-              panel.append(article);
-              if (transcript.is_pdf && transcript.file_url) {
-                const frame = document.createElement('iframe');
-                frame.className = 'source-browser__transcription-pdf';
-                frame.src = `${transcript.file_url}#view=FitH`;
-                frame.title = Drupal.t('PDF transcription: @title', { '@title': transcript.node_title });
-                article.append(frame);
-                addLink(addText(article, 'p', ''), Drupal.t('Open or download the PDF transcription'), transcript.file_url);
-              } else {
-                const text = addText(article, 'div', transcript.text);
-                text.className = 'source-browser__transcription';
-              }
-              if (transcript.truncated) {
-                const notice = addText(article, 'p', Drupal.t('This preview is shortened. '));
-                addLink(notice, Drupal.t('Download the full transcription'), transcript.file_url);
-              }
-            });
-          } catch (error) {
-            if (error.name !== 'AbortError') {
-              panel.textContent = Drupal.t('Unable to load the transcription.');
-              const link = document.createElement('a');
-              link.href = option.dataset.url;
-              link.textContent = Drupal.t('Reload this page');
-              panel.append(' ', link);
-            }
-          } finally {
-            if (transcriptRequest === controller) {
-              panel.removeAttribute('aria-busy');
-              transcriptRequest = null;
-            }
-          }
-        };
         const selectCanvas = (option, historyMode = 'push') => {
           const tab = browser.querySelector('[data-source-browser-page-form] input[name="tab"]');
           const instances = Drupal.IslandoraMirador && Drupal.IslandoraMirador.instances;
           const entry = Object.entries(instances || {}).find(([selector]) => browser.querySelector(selector));
-          if (!option || !option.dataset.canvas || !tab || !['pages', 'transcription'].includes(tab.value) || !entry || typeof Mirador === 'undefined') return false;
+          if (!option || !option.dataset.canvas || !tab || tab.value !== 'pages' || !entry || typeof Mirador === 'undefined') return false;
+          if (!browser.querySelector(`[data-page-id="${option.value}"]`)) return false;
           const store = entry[1].store;
           const windowId = Object.keys(store.getState().windows || {})[0];
           if (!windowId) return false;
@@ -199,7 +192,7 @@
             changingCanvas = false;
           }
           syncPage(option, historyMode);
-          if (tab.value === 'transcription') updateTranscription(option);
+          prefetchTabs(browser);
           return true;
         };
         if (pageSelect) {
@@ -218,8 +211,36 @@
             if (!selectCanvas(option)) navigate(browser, option.dataset.url);
           });
         }
+        // Legacy page positions are one-based manifest positions, not node IDs.
+        const legacyUrl = new URL(window.location.href);
+        const hashPage = legacyUrl.hash.match(/(?:^#|\/)page\/(\d+)(?:\/|$)/);
+        const position = Number(hashPage ? hashPage[1] : legacyUrl.searchParams.get('pageNumber'));
+        const legacyOption = position > 0 && pageSelect && [...pageSelect.options].find((option) => Number(option.dataset.pageNumber) === position);
+        if (legacyOption && legacyOption.value !== pageSelect.value) {
+          const target = new URL(legacyOption.dataset.url, window.location.href);
+          target.hash = legacyUrl.hash;
+          target.searchParams.delete('pageNumber');
+          navigate(browser, target.href, false);
+          window.history.replaceState({}, '', target.href);
+          return;
+        }
+        const zoom = legacyUrl.hash.match(/(?:^#|\/)(cdmzoom:\d+\/\d+\/\d+)(?:\/|$)/);
+        if (zoom) {
+          let attempts = 0;
+          const timer = setInterval(() => {
+            if (!browser.isConnected || ++attempts > 200) { clearInterval(timer); return; }
+            const instances = Drupal.IslandoraMirador && Drupal.IslandoraMirador.instances;
+            const entry = Object.entries(instances || {}).find(([selector]) => browser.querySelector(selector));
+            if (!entry) return;
+            const state = entry[1].store.getState();
+            const windowId = Object.keys(state.windows || {})[0];
+            const selected = pageSelect && pageSelect.selectedOptions[0];
+            if (!windowId || !selected || state.windows[windowId].canvasId !== selected.dataset.canvas) return;
+            if (Drupal.behaviors.lehighNode.applyCdmzoom(entry[1], windowId, zoom[1], true)) clearInterval(timer);
+          }, 100);
+        }
         // Keep browser links and URL aligned with Mirador's current canvas.
-        if (pageSelect) {
+        if (pageSelect && browser.querySelector('.source-browser__viewer [id^="mirador-"]')) {
           let attempts = 0;
           const timer = setInterval(() => {
             if (!browser.isConnected || ++attempts > 100) { clearInterval(timer); return; }
@@ -241,8 +262,12 @@
               if (initialCanvas || pending || changingCanvas) return;
               const option = [...pageSelect.options].find((item) => item.dataset.canvas && item.dataset.canvas === canvas);
               if (!option || option.value === pageSelect.value) return;
+              if (!browser.querySelector(`[data-page-id="${option.value}"]`)) {
+                navigate(browser, option.dataset.url);
+                return;
+              }
               syncPage(option, 'replace');
-              if (browser.querySelector('[data-source-browser-transcripts]')) updateTranscription(option);
+              prefetchTabs(browser);
             });
           }, 50);
         }
@@ -260,9 +285,10 @@
             const target = new URL(link.href, window.location.href);
             const isPageLink = link.matches('[data-page-previous], [data-page-next]') || link.closest('[data-page-id]');
             const option = pageSelect && [...pageSelect.options].find((item) => item.value === target.searchParams.get('page'));
-            if (!(isPageLink && ['pages', 'transcription'].includes(target.searchParams.get('tab')) && selectCanvas(option))) navigate(browser, link.href);
+            if (!(isPageLink && target.searchParams.get('tab') === 'pages' && selectCanvas(option))) navigate(browser, link.href);
           });
         });
+        prefetchTabs(browser);
       });
       once('lehigh-source-browser-history', 'html', context).forEach(() => {
         window.matchMedia('(min-width: 768px)').addEventListener('change', (event) => {

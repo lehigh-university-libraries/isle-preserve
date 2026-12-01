@@ -291,7 +291,8 @@ final class UsageReport {
       $key[] = [$period['start'], gmdate('Y-m-d', $period['end'])];
     }
     else {
-      // Saved totals are read by bucket, so the bucket fully identifies a period.
+      // Saved totals are read by bucket, so the bucket fully identifies a
+      // period.
       $key[] = $this->rollup->bucket($criteria['period'], $period['start']);
       if ($report === 'types' || str_starts_with($report, 'top_types_')) {
         $key[] = $criteria['group'];
@@ -379,7 +380,8 @@ final class UsageReport {
           ->condition('e.document', 1)
           ->condition('e.' . $metric, 0, '>');
         // Find the 100th count by walking the rank index backwards; the
-        // ranking then sorts only rows at or above it, breaking ties by node ID.
+        // ranking then sorts only rows at or above it, breaking ties by node
+        // ID.
         $cutoff = $ranking()->range(99, 1)->orderBy('e.' . $metric, 'DESC');
         $cutoff->addField('e', $metric);
         $query = $ranking();

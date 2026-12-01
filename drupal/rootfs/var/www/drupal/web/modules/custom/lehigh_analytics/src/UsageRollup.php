@@ -69,7 +69,7 @@ final class UsageRollup {
   }
 
   /**
-   * Converts an instant to its calendar/fiscal bucket in the reporting timezone.
+   * Converts an instant to a bucket in the reporting timezone.
    */
   public function bucket(string $period, int $timestamp): string {
     if ($period === 'all') {
@@ -90,10 +90,10 @@ final class UsageRollup {
   }
 
   /**
-   * Atomically records a bounded batch and its cursor; retrying cannot double it.
+   * Records a batch and cursor atomically so retries cannot double counts.
    *
-   * Returns TRUE when caught up, FALSE if another batch is needed. A future-dated
-   * record pauses ingestion until its timestamp rather than publishing future use.
+   * Returns TRUE when caught up, FALSE if another batch is needed. Future
+   * records pause ingestion until their timestamp to avoid counting future use.
    * Report caches are invalidated only when saved counts actually changed.
    */
   public function refresh(int $limit = 5000, bool $rebuild = FALSE): bool {
@@ -233,7 +233,7 @@ final class UsageRollup {
   }
 
   /**
-   * Replaces a bounded set of work totals using saved entity counts, not events.
+   * Replaces work totals using saved entity counts rather than events.
    *
    * Called inside the refresh transaction, together with the ingestion cursor.
    */

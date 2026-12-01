@@ -20,7 +20,7 @@ final class ReportDisplay {
   ) {}
 
   /**
-   * Builds the same period, grouping, metadata, and anomaly controls everywhere.
+   * Builds shared period, grouping, metadata, and anomaly controls.
    */
   public function controls(array $input): array {
     $criteria = $this->reports->criteria($input);

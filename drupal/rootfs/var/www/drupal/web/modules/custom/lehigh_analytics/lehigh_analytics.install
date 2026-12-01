@@ -60,7 +60,8 @@ function lehigh_analytics_schema(): array {
       'primary key' => ['bucket', 'nid'],
       'indexes' => [
         'work' => ['nid'],
-        // Top-100 rankings read these in index order; no join or sort of all works.
+        // Top-100 rankings read these in index order; no join or sort of all
+        // works.
         'rank_views' => ['bucket', 'published', 'document', 'page_views'],
         'rank_downloads' => ['bucket', 'published', 'document', 'downloads'],
       ],

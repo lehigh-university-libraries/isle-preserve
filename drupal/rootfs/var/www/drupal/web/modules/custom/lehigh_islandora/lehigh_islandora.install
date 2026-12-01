@@ -112,3 +112,42 @@ function lehigh_islandora_update_100103() {
     'islandora_hierarchical_access',
   ]);
 }
+
+/**
+ * Implements hook_schema().
+ */
+function lehigh_islandora_schema() {
+  return [
+    'lehigh_source_browser_cache' => _lehigh_islandora_source_browser_cache_schema(),
+  ];
+}
+
+/**
+ * Durable source-browser data that survives cache rebuilds.
+ *
+ * Rows are deleted only when content in their source changes; see
+ * JournalBrowserRepository::invalidateForNode().
+ */
+function _lehigh_islandora_source_browser_cache_schema(): array {
+  return [
+    'description' => 'Precomputed source-browser issue lists and subject indexes.',
+    'fields' => [
+      'cid' => ['type' => 'varchar_ascii', 'length' => 255, 'not null' => TRUE],
+      'source' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'data' => ['type' => 'blob', 'size' => 'big', 'not null' => TRUE],
+      'created' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['cid'],
+    'indexes' => ['source' => ['source']],
+  ];
+}
+
+/**
+ * Create the durable source-browser cache table.
+ */
+function lehigh_islandora_update_100104() {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('lehigh_source_browser_cache')) {
+    $schema->createTable('lehigh_source_browser_cache', _lehigh_islandora_source_browser_cache_schema());
+  }
+}

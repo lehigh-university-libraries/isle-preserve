@@ -51,11 +51,54 @@ final class RedirectCollections implements EventSubscriberInterface {
 
       // If this is a collection, redirect it to the view.
       $node = Node::load($nid);
+      if (!$node || !$event->isMainRequest() || !$node->access('view')) {
+        return;
+      }
+      $this->redirectToBrowser($event, $node);
+      if ($event->hasResponse()) {
+        return;
+      }
       if (lehigh_site_support_identify_collection($node, TRUE)) {
         $url = Url::fromRoute('view.browse.main', ['node' => $node->id()]);
         $redirect = new RedirectResponse($url->toString());
         $event->setResponse($redirect);
       }
+    }
+  }
+
+  /**
+   * Redirects enabled collections and their descendants to the Pfaffs browser.
+   */
+  private function redirectToBrowser(RequestEvent $event, Node $node): void {
+    // Rollout is blocked until 2027. Remove this return only after go-live approval.
+    return;
+
+    $request = $event->getRequest();
+    $repository = \Drupal::service('lehigh_islandora.journal_browser.repository');
+    $targets = \Drupal::service('lehigh_islandora.source_browser.target_resolver');
+    foreach ($repository->getSources() as $source) {
+      if ($source->id() !== $node->id() && !$repository->isDescendantOf($node, $source)) {
+        continue;
+      }
+      $query = ['source' => $source->id()];
+      if ($source->id() !== $node->id()) {
+        $issue_id = $targets->getIssueId($node, $repository->getIssueSummaries($source));
+        if (!$issue_id) {
+          continue;
+        }
+        $query['issue'] = $issue_id;
+        if ($issue_id !== (int) $node->id()) {
+          $query['page'] = $node->id();
+        }
+        $page_number = $request->query->get('pageNumber');
+        if (is_scalar($page_number) && ctype_digit((string) $page_number)) {
+          $query['pageNumber'] = $page_number;
+        }
+      }
+      // With no Location fragment, browsers retain the incoming cdmzoom hash.
+      $url = Url::fromRoute('lehigh_islandora.source_browser_landing', [], ['query' => $query]);
+      $event->setResponse(new RedirectResponse($url->toString()));
+      return;
     }
   }
 

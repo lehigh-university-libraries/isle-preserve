@@ -34,7 +34,7 @@
             $(this).click();
           });
         }
-        if (!window.location.hash) {
+        if (this.closest('[data-source-browser]') || !window.location.hash) {
           return;
         }
         const hash = window.location.hash.substring(1);
@@ -173,7 +173,7 @@
       const zoom = parseInt(parts[0], 10);
       const x = parseInt(parts[1], 10);
       const y = parseInt(parts[2], 10);
-      if (isNaN(zoom) || isNaN(x) || isNaN(y)) {
+      if (!/^\d+\/\d+\/\d+$/.test(paramString) || zoom <= 0 || zoom > 100 || isNaN(x) || isNaN(y)) {
         return null;
       }
       return { zoom, x, y };
@@ -185,8 +185,8 @@
       const xCoord = params.x;
       const yCoord = params.y;
       const coordScale = 100.0 / zoomPercent;
-      const boxLeft = xCoord * coordScale;
-      const boxTop = yCoord * coordScale;
+      const boxLeft = Math.min(xCoord * coordScale, imageWidth);
+      const boxTop = Math.min(yCoord * coordScale, imageHeight);
       let useSquared;
       if (viewportMode === 'auto') {
         useSquared = zoomPercent >= 50;
@@ -232,7 +232,7 @@
         }
       };
     },
-    applyCdmzoom: function(instance, windowId, cdmzoomString) {
+    applyCdmzoom: function(instance, windowId, cdmzoomString, waitForImage = false) {
       try {
         const state = instance.store.getState();
         const window = state.windows[windowId];
@@ -255,7 +255,7 @@
           return;
         }
         const coords = this.convertToCoordinates(imageWidth, imageHeight, cdmzoomString);
-        if (!coords) {
+        if (!coords || coords.box.width <= 0 || coords.box.height <= 0) {
           return;
         }
         const regionX = coords.box.left / imageWidth;
@@ -299,6 +299,7 @@
             viewer = findViewer(osdContainer[reactKey]);
           }
         }
+        if (waitForImage && (!viewer || !viewer.world.getItemCount())) return false;
         if (viewer && viewer.viewport) {
           const rect = viewer.viewport.imageToViewportRectangle(
             coords.box.left,
@@ -320,6 +321,7 @@
           });
           instance.store.dispatch(action);
         }
+        return true;
       } catch (error) {
         console.error('Error applying cdmzoom:', error);
       }

@@ -279,7 +279,7 @@ final class UsageReportTest extends KernelTestBase {
   }
 
   /**
-   * Public cold requests never scan history; batched ingestion is resumable and exact.
+   * Tests bounded public reads and exact, resumable ingestion.
    */
   public function testSavedTotalsAndPublicAccess(): void {
     $db = $this->container->get('database');
@@ -303,7 +303,8 @@ final class UsageReportTest extends KernelTestBase {
     $this->assertSame(1, $reports->report('summary', [])['rows'][0][0]);
     $rollup->refresh();
     $this->assertSame(1, $reports->report('summary', [])['rows'][0][0]);
-    // An event arriving late belongs to its original fiscal year, not arrival year.
+    // An event arriving late belongs to its original fiscal year, not arrival
+    // year.
     $this->event('node', (int) $work->id(), $stamp - 1);
     $rollup->refresh();
     $this->assertSame(2, $reports->report('summary', [])['rows'][0][0]);
@@ -353,7 +354,8 @@ final class UsageReportTest extends KernelTestBase {
       $this->assertTrue($access->checkNamedRoute($route, $parameters, $reviewer));
     }
     $this->assertFalse($access->checkNamedRoute('lehigh_analytics.review', [], new AnonymousUserSession()));
-    // Rebuilding derived counts leaves the source intact and produces the same sum.
+    // Rebuilding derived counts leaves the source intact and produces the same
+    // sum.
     $rollup->refresh(5000, TRUE);
     $this->assertSame(2, $reports->report('summary', [])['rows'][0][0]);
     $this->assertSame(4, (int) $db->select('entity_metrics_data')->countQuery()->execute()->fetchField());
@@ -421,7 +423,8 @@ final class UsageReportTest extends KernelTestBase {
     $model = $this->term('Document', 'https://schema.org/DigitalDocument');
     $work = $this->node('Edited work', $model);
     $this->event('node', (int) $work->id(), time() - 60);
-    // Events inside the settle window wait, so late-committing IDs aren't skipped.
+    // Events inside the settle window wait, so late-committing IDs aren't
+    // skipped.
     $this->event('node', (int) $work->id(), time());
     $this->assertTrue($rollup->refresh());
     $this->assertSame(1, $reports->report('summary', [])['rows'][0][0]);
@@ -680,7 +683,7 @@ final class UsageReportTest extends KernelTestBase {
   }
 
   /**
-   * The landing page doesn't scan events; repeated reports use the result cache.
+   * Tests that landing pages avoid event scans and reports reuse cache.
    */
   public function testLandingPageAndReportCache(): void {
     $request = Request::create('/admin/reports/lehigh-analytics/review');
@@ -772,7 +775,8 @@ final class UsageReportTest extends KernelTestBase {
     $build = $block->build();
     $this->assertCount(2, $build['table']['#rows']);
     $this->assertSame([(int) $second->id()], $build['export']['#url']->getOption('query')['filters']['field_member_of']);
-    // Render-cacheable until usage, metadata, or the day's period labels change.
+    // Render-cacheable until usage, metadata, or the day's period labels
+    // change.
     $this->assertGreaterThan(0, $build['#cache']['max-age']);
     $this->assertContains('lehigh_analytics', $build['#cache']['tags']);
     $this->assertContains('node:' . $second->id(), $build['#cache']['tags']);
@@ -827,7 +831,7 @@ final class UsageReportTest extends KernelTestBase {
   }
 
   /**
-   * Baselines include prior-period history, zeros, and session-quality evidence.
+   * Tests baselines with history, zeros, and session-quality evidence.
    */
   public function testAnomalies(): void {
     $reports = $this->container->get('lehigh_analytics.reports');
