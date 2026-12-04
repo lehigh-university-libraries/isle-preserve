@@ -37,7 +37,7 @@
         "drupal/admin_toolbar": "3.x-dev",
         "drupal/antibot": "^2.0",
         "drupal/autocomplete_deluxe": "^2.1",
-        "drupal/better_exposed_filters": "^7.0",
+        "drupal/better_exposed_filters": "^8.0",
         "drupal/colorbox": "^2.0",
         "drupal/config_update": "^2.0@alpha",
         "drupal/context": "^5@RC",
