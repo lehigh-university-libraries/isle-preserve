@@ -76,7 +76,7 @@ secrets:
 services:
   alpaca:
     logging: *logging
-    image: islandora/alpaca:7.1.3@sha256:e352cbe1cddd5ec0e490e850ccba42c70fa96b7f6e975e969eb7779e5b3ea28b
+    image: islandora/alpaca:7.1.5@sha256:821bd807e7c75b23252a28d65b96070b6610c5957861b81f628c6135adeda340
     environment:
       ALPACA_MAX_REDELIVERIES: 1
       ALPACA_TRIPLESTORE_INDEXER_ENABLED: false
@@ -124,7 +124,7 @@ services:
       start_period: 1s
   mariadb:
     logging: *logging
-    image: islandora/mariadb:7.1.3@sha256:cb05746ba91711a6d80983b6414034c538a83062ca8aeee5a26a4add57612dd3
+    image: islandora/mariadb:7.1.5@sha256:ffbf61221b88da34beae4de272425ee36d6300bdffe4400b4d0741c371be0b2f
     environment:
       MYSQL_MAX_ALLOWED_PACKET: 512000000
       MYSQL_TRANSACTION_ISOLATION: READ-COMMITTED
@@ -138,7 +138,7 @@ services:
       - mariadb-data:/var/lib/mysql:Z,rZ
   activemq:
     logging: *logging
-    image: islandora/activemq:7.1.3@sha256:99e71ffc0de65f68b1b398d16e8b88ab69d388d761a80bc2750c6b6675d08a58
+    image: islandora/activemq:7.1.5@sha256:e33658ed8d080445ee9fbabd39b56c2957153b0b8ef3771130952eb0478c91fa
     secrets:
       - source: ACTIVEMQ_PASSWORD
       - source: ACTIVEMQ_WEB_ADMIN_PASSWORD
@@ -148,7 +148,7 @@ services:
       start_period: 5s
   triplet:
     logging: *logging
-    image: ghcr.io/libops/triplet:v1.3.2@sha256:3c7449cbc427e9f30cd8a11e1a5e5ea8ca63f00cf14b28e7000d26985312cd85
+    image: ghcr.io/libops/triplet:v1.3.3@sha256:3a3bec0c021925f7b268b9c9b70022cd5d76e7acf85bddd67cd0bee11da6c702
     environment:
       TRIPLET_PUBLIC_BASE_URL: https://${DOMAIN}
     volumes:
@@ -160,7 +160,7 @@ services:
       - /opt/islandora/volumes/triplet-cache:/var/lib/triplet/cache:rw
   memcached:
     logging: *logging
-    image: memcached:1.6.45@sha256:6b0fd5e4e0d5cce66bb9262363324e35fa3873866aa6f6f8f31acb4a10934923
+    image: memcached:1.6.46@sha256:bb8bea16b4cd536df6d0953ee213ab00efcc9a054b3119992a7f57ba13aa91ff
     command: memcached -m 2048 -I 5m
     healthcheck:
       test: >
@@ -311,7 +311,7 @@ services:
         condition: service_healthy
   fcrepo:
     logging: *logging
-    image: islandora/fcrepo:7.1.3@sha256:121fc3bc49504c5b6d8ac7615d7672afffa117e14d011160575abd197892308d
+    image: islandora/fcrepo:7.1.5@sha256:39667615d6b499db62a53f7a88dfba6f84f8d58898c3de9e70ccf57038144eba
     environment:
       FCREPO_ALLOW_EXTERNAL_DEFAULT: "http://default/"
       FCREPO_ALLOW_EXTERNAL_DRUPAL: "https://${DOMAIN}/"
@@ -335,7 +335,7 @@ services:
   init:
     logging: *logging
     entrypoint: /scripts/init-entrypoint.sh
-    image: islandora/base:7.1.3@sha256:76a4021cd050e486cced6a0c3c535fe659f54f773d785f15d3ebc38f6cb5315d
+    image: islandora/base:7.1.5@sha256:4a680e3065a8d06ba526b3cfbdc6f3fb87fbb7b624c2d7d9499b18d598bb3c87
     networks:
       default:
     profiles:
@@ -354,7 +354,7 @@ services:
 
   solr:
     logging: *logging
-    image: islandora/solr:7.1.3@sha256:ec0bcde5a57487afa2eea65803b42fa437fb5bc45ca79e65ccdd54b6f07ead0a
+    image: islandora/solr:7.1.5@sha256:3e74b289edca9337d7e455c2102c6826e47ae6828e446cd05118dae5bc25626e
     volumes:
       - solr-data:/opt/solr/server/solr/default/data:Z,rw
       - type: volume

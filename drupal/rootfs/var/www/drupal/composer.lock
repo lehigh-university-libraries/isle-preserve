@@ -1882,26 +1882,26 @@
         },
         {
             "name": "drupal/autocomplete_deluxe",
-            "version": "2.2.0",
+            "version": "2.2.1",
             "source": {
                 "type": "git",
                 "url": "https://git.drupalcode.org/project/autocomplete_deluxe.git",
-                "reference": "2.2.0"
+                "reference": "2.2.1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://ftp.drupal.org/files/projects/autocomplete_deluxe-2.2.0.zip",
-                "reference": "2.2.0",
-                "shasum": "279ce9932137377c740507bb948c23efa130785a"
+                "url": "https://ftp.drupal.org/files/projects/autocomplete_deluxe-2.2.1.zip",
+                "reference": "2.2.1",
+                "shasum": "1fcffcb66f3c43f6177a84071bfe7d9752a56d43"
             },
             "require": {
-                "drupal/core": "^10.3 || ^11 || ^12"
+                "drupal/core": "^10.6 || ^11.4 || ^12.0"
             },
             "type": "drupal-module",
             "extra": {
                 "drupal": {
-                    "version": "2.2.0",
-                    "datestamp": "1794418452",
+                    "version": "2.2.1",
+                    "datestamp": "1795790728",
                     "security-coverage": {
                         "status": "covered",
                         "message": "Covered by Drupal's security advisory policy"
@@ -1958,7 +1958,7 @@
                 "source": "http://cgit.drupalcode.org/autocomplete_deluxe",
                 "issues": "https://www.drupal.org/project/issues/autocomplete_deluxe"
             },
-            "published-time": "2026-11-11T17:33:51+00:00"
+            "published-time": "2026-11-27T14:45:08+00:00"
         },
         {
             "name": "drupal/better_exposed_filters",
@@ -2245,17 +2245,17 @@
         },
         {
             "name": "drupal/context",
-            "version": "5.0.0-rc3",
+            "version": "5.0.0-rc4",
             "source": {
                 "type": "git",
                 "url": "https://git.drupalcode.org/project/context.git",
-                "reference": "5.0.0-rc3"
+                "reference": "5.0.0-rc4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://ftp.drupal.org/files/projects/context-5.0.0-rc3.zip",
-                "reference": "5.0.0-rc3",
-                "shasum": "170675d0e7ca073b8b3c0dc216d4fafcb44d1769"
+                "url": "https://ftp.drupal.org/files/projects/context-5.0.0-rc4.zip",
+                "reference": "5.0.0-rc4",
+                "shasum": "7c440214a6fb374527e59118fe848dc4345ffef3"
             },
             "require": {
                 "drupal/core": "^10.3 || ^11 || ^12"
@@ -2263,8 +2263,8 @@
             "type": "drupal-module",
             "extra": {
                 "drupal": {
-                    "version": "5.0.0-rc3",
-                    "datestamp": "1795635489",
+                    "version": "5.0.0-rc4",
+                    "datestamp": "1795795946",
                     "security-coverage": {
                         "status": "not-covered",
                         "message": "RC releases are not covered by Drupal security advisories."
@@ -2365,7 +2365,7 @@
                 "issues": "https://github.com/oddhill/context/issues",
                 "docs": "https://github.com/oddhill/context"
             },
-            "published-time": "2026-11-25T19:37:49+00:00"
+            "published-time": "2026-11-27T16:12:06+00:00"
         },
         {
             "name": "drupal/context_ui",
@@ -3937,26 +3937,26 @@
         },
         {
             "name": "drupal/field_permissions",
-            "version": "1.6.0",
+            "version": "1.7.0",
             "source": {
                 "type": "git",
                 "url": "https://git.drupalcode.org/project/field_permissions.git",
-                "reference": "8.x-1.6"
+                "reference": "8.x-1.7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://ftp.drupal.org/files/projects/field_permissions-8.x-1.6.zip",
-                "reference": "8.x-1.6",
-                "shasum": "7ae3733593b4ffaee5430a528d2ee8a4256abfe5"
+                "url": "https://ftp.drupal.org/files/projects/field_permissions-8.x-1.7.zip",
+                "reference": "8.x-1.7",
+                "shasum": "62dfcaa3741c769b672809e241b1e854538375b8"
             },
             "require": {
-                "drupal/core": "^9.5 || ^10 || ^11"
+                "drupal/core": "^10.3 || ^11 || ^12"
             },
             "type": "drupal-module",
             "extra": {
                 "drupal": {
-                    "version": "8.x-1.6",
-                    "datestamp": "1793215525",
+                    "version": "8.x-1.7",
+                    "datestamp": "1796265751",
                     "security-coverage": {
                         "status": "covered",
                         "message": "Covered by Drupal's security advisory policy"
@@ -3994,10 +3994,15 @@
             ],
             "description": "The Field Permissions module allows site administrators to set field-level permissions to edit, view and create fields on any entity.",
             "homepage": "https://www.drupal.org/project/field_permissions",
+            "keywords": [
+                "Access control",
+                "Minimally maintained"
+            ],
             "support": {
                 "source": "https://git.drupalcode.org/project/field_permissions",
                 "issues": "https://www.drupal.org/project/issues/field_permissions"
-            }
+            },
+            "published-time": "2026-12-03T02:42:11+00:00"
         },
         {
             "name": "drupal/file_download_link",
@@ -6498,17 +6503,17 @@
         },
         {
             "name": "drupal/memcache",
-            "version": "2.10.0",
+            "version": "2.11.0",
             "source": {
                 "type": "git",
                 "url": "https://git.drupalcode.org/project/memcache.git",
-                "reference": "8.x-2.10"
+                "reference": "8.x-2.11"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://ftp.drupal.org/files/projects/memcache-8.x-2.10.zip",
-                "reference": "8.x-2.10",
-                "shasum": "a4df7cddc29ac93bbfd4dbca50ce50d6b5ce21ef"
+                "url": "https://ftp.drupal.org/files/projects/memcache-8.x-2.11.zip",
+                "reference": "8.x-2.11",
+                "shasum": "05dc7ee6934a33ec4946b8e8675bd18d3a2c341f"
             },
             "require": {
                 "drupal/core": "^10.3 || ^11 || ^12"
@@ -6516,8 +6521,8 @@
             "type": "drupal-module",
             "extra": {
                 "drupal": {
-                    "version": "8.x-2.10",
-                    "datestamp": "1793684207",
+                    "version": "8.x-2.11",
+                    "datestamp": "1796263005",
                     "security-coverage": {
                         "status": "covered",
                         "message": "Covered by Drupal's security advisory policy"
@@ -6572,28 +6577,32 @@
             ],
             "description": "High performance integration with memcache.",
             "homepage": "http://drupal.org/project/memcache",
+            "keywords": [
+                "Actively maintained",
+                "Integrations"
+            ],
             "support": {
                 "source": "https://git.drupalcode.org/project/memcache",
                 "issues": "https://www.drupal.org/project/issues/memcache"
             },
-            "published-time": "2026-11-03T05:36:24+00:00"
+            "published-time": "2026-12-03T01:56:24+00:00"
         },
         {
             "name": "drupal/metatag",
-            "version": "2.2.7",
+            "version": "2.2.8",
             "source": {
                 "type": "git",
                 "url": "https://git.drupalcode.org/project/metatag.git",
-                "reference": "2.2.7"
+                "reference": "2.2.8"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://ftp.drupal.org/files/projects/metatag-2.2.7.zip",
-                "reference": "2.2.7",
-                "shasum": "c7516fb9e396af39b4f8b1b962873558552e31d6"
+                "url": "https://ftp.drupal.org/files/projects/metatag-2.2.8.zip",
+                "reference": "2.2.8",
+                "shasum": "2af8768009977bcd028917cbe670188ab9c7af5e"
             },
             "require": {
-                "drupal/core": "^10.3 || ^11",
+                "drupal/core": "^10.3 || ^11 || ^12",
                 "drupal/token": "^1.17"
             },
             "conflict": {
@@ -6617,8 +6626,8 @@
             "type": "drupal-module",
             "extra": {
                 "drupal": {
-                    "version": "2.2.7",
-                    "datestamp": "1794448328",
+                    "version": "2.2.8",
+                    "datestamp": "1796125836",
                     "security-coverage": {
                         "status": "covered",
                         "message": "Covered by Drupal's security advisory policy"
@@ -6655,7 +6664,7 @@
                 "issues": "https://www.drupal.org/project/issues/metatag",
                 "docs": "https://www.drupal.org/docs/8/modules/metatag"
             },
-            "published-time": "2026-11-12T01:51:48+00:00"
+            "published-time": "2026-12-01T11:49:14+00:00"
         },
         {
             "name": "drupal/metatag_google_scholar",
@@ -20076,16 +20085,16 @@
         },
         {
             "name": "palantirnet/drupal-rector",
-            "version": "1.2.0",
+            "version": "1.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/palantirnet/drupal-rector.git",
-                "reference": "bd96d3487420dd5c3a65902adbf48ab79984468b"
+                "reference": "e0d5fa81ef5be6a0e359745121e22ff33108889d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/palantirnet/drupal-rector/zipball/bd96d3487420dd5c3a65902adbf48ab79984468b",
-                "reference": "bd96d3487420dd5c3a65902adbf48ab79984468b",
+                "url": "https://api.github.com/repos/palantirnet/drupal-rector/zipball/e0d5fa81ef5be6a0e359745121e22ff33108889d",
+                "reference": "e0d5fa81ef5be6a0e359745121e22ff33108889d",
                 "shasum": ""
             },
             "require": {
@@ -20097,6 +20106,7 @@
                 "palantirnet/drupal8-rector": "*"
             },
             "require-dev": {
+                "boundwize/structarmed": "^0.21.26",
                 "cweagans/composer-patches": "^2.0",
                 "friendsofphp/php-cs-fixer": "^3.95.1",
                 "php": "^8.2",
@@ -20155,10 +20165,10 @@
             ],
             "support": {
                 "issues": "https://github.com/palantirnet/drupal-rector/issues",
-                "source": "https://github.com/palantirnet/drupal-rector/tree/1.2.0"
+                "source": "https://github.com/palantirnet/drupal-rector/tree/1.2.1"
             },
-            "time": "2026-11-08T12:57:43+00:00",
-            "published-time": "2026-11-08T12:59:19+00:00"
+            "time": "2026-11-29T12:41:29+00:00",
+            "published-time": "2026-11-29T12:41:57+00:00"
         },
         {
             "name": "phar-io/manifest",
