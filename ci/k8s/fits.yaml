@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: fits
-          image: islandora/fits:7.1.3@sha256:965a2c6559c907428ea6abd29a70dba5e2edc6be7854a5b47cac3e06f0f041be
+          image: islandora/fits:7.1.5@sha256:56bf7dd2d8f46b8bcc4281c7ded715541d9a2c2f66483e24a4b33d6f1291ec89
           imagePullPolicy: IfNotPresent
           env:
             - name: FITS_MAX_REQUEST_SIZE

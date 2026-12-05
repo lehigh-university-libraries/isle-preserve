@@ -56,12 +56,12 @@ services:
     command: memcached -m 256 -I 5m
   fits:
     logging: *logging
-    image: islandora/fits:7.1.3@sha256:965a2c6559c907428ea6abd29a70dba5e2edc6be7854a5b47cac3e06f0f041be
+    image: islandora/fits:7.1.5@sha256:56bf7dd2d8f46b8bcc4281c7ded715541d9a2c2f66483e24a4b33d6f1291ec89
     volumes:
       - ./tmp/fits:/tmp:rw
   crayfits:
     logging: *logging
-    image: islandora/crayfits:7.1.3@sha256:397636e775bb9c07c60954c20810c4f8a7dc0a8b0ab115cafee71d4a6216a451
+    image: islandora/crayfits:7.1.5@sha256:0b9bd39d779978437aaf678e686786718bc1a8ed6b47f166785edc3ba48679e7
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
@@ -78,7 +78,7 @@ services:
       - source: JWT_PUBLIC_KEY
   homarus:
     logging: *logging
-    image: islandora/homarus:7.1.3@sha256:b2f16b62c0a66dff84e882cc873e2086f509ebaf42b19eecfc2c515f2a856d5c
+    image: islandora/homarus:7.1.5@sha256:059754767c1556df0870df37f4757e79c5d0eb47de6781aebf06df7915bc1221
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
@@ -86,7 +86,7 @@ services:
       - ./certs/rootCA.pem:/app/ca.pem:r
   houdini:
     logging: *logging
-    image: islandora/houdini:7.1.3@sha256:d19ab4c8c926be4c6f9a695a444c7f65361fb8b55fd38314048b808a8ab64c56
+    image: islandora/houdini:7.1.5@sha256:635990e0f3b240b4013681107d0f953e7c79dd92e858b27db253e17dd8e0bb29
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
@@ -94,7 +94,7 @@ services:
       - ./certs/rootCA.pem:/app/ca.pem:r
   hypercube:
     logging: *logging
-    image: islandora/hypercube:7.1.3@sha256:b43a6b1c182e4922fd8d8f01f9bb84769175090bf15cbbf02e8fbac591d1fd83
+    image: islandora/hypercube:7.1.5@sha256:97c91ca3905660ef7f0886f6accba9994d79e8d556d26173c3c3a79739a13ed1
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
@@ -102,7 +102,7 @@ services:
       - ./certs/rootCA.pem:/app/ca.pem:r
   ocrpdf:
     logging: *logging
-    image: ghcr.io/lehigh-university-libraries/scyllaridae-ocrpdf:main@sha256:2d62f9e88d7ca0a174be929583f73bc05cecd0c42b671800f8ce4f01345988bb
+    image: ghcr.io/lehigh-university-libraries/scyllaridae-ocrpdf:main@sha256:fa5c43e07339e49834456facb581c3ccc41ed6c33446d242b6d9fa6650a1dd77
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
   scribe:
@@ -137,7 +137,7 @@ services:
       - source: JWT_PUBLIC_KEY
   mergepdf:
     logging: *logging
-    image: islandora/mergepdf:7.1.3@sha256:c4622c706cc56ee1106ccbc5f53ba9b9d22e6b472140326a3cf67df1836ae092
+    image: islandora/mergepdf:7.1.5@sha256:a6078bd3bbc53759461694be09a2995ef7bd53a19f24f6802405a2b6b5efd298
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
       MAX_THREADS: 3

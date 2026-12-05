@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-mergepdf
-          image: islandora/mergepdf:7.1.3@sha256:c4622c706cc56ee1106ccbc5f53ba9b9d22e6b472140326a3cf67df1836ae092
+          image: islandora/mergepdf:7.1.5@sha256:a6078bd3bbc53759461694be09a2995ef7bd53a19f24f6802405a2b6b5efd298
           imagePullPolicy: IfNotPresent
           env:
             - name: MAX_WIDTH

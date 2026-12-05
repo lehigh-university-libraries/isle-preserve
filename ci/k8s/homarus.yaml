@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-ffmpeg
-          image: islandora/homarus:7.1.3@sha256:b2f16b62c0a66dff84e882cc873e2086f509ebaf42b19eecfc2c515f2a856d5c
+          image: islandora/homarus:7.1.5@sha256:059754767c1556df0870df37f4757e79c5d0eb47de6781aebf06df7915bc1221
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
