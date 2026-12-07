@@ -200,6 +200,9 @@ To pull a node without waiting for an event or cron, run
 current canonical revision, including unpublished edits. The command can recover
 an incomplete or missing mapping by finding exactly one single-image Scribe item
 with the source media UUID. If that item has multiple images, pass `--image=SCRIBE_IMAGE_ID`.
+When the node is paged content, the command finds its child pages and imports
+the pages with Scribe mappings or transcriptions in the parent Scribe item.
+It reports individual page failures and continues with the other pages.
 Omit the node ID to find mapped nodes and nodes whose source media UUID appears
 in Scribe: `drush islandora-scribe:pull --uid=1`. The batch continues after a
 node fails and reports an error status if any pull failed. It requires `items:read` and `annotations:read` on

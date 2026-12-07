@@ -311,7 +311,7 @@ final class PublicationTest extends KernelTestBase {
     $switcher = $this->createMock(AccountSwitcherInterface::class);
     $command = new ScribeCommands($this->integration, $entities, $switcher);
     $command->setLogger($this->createMock(DrushLoggerManager::class));
-    $this->expectExceptionMessage('2 of 2 nodes could not be imported.');
+    $this->expectExceptionMessage('2 of 2 pages or nodes could not be imported.');
     $command->pull(NULL, ['uid' => NULL, 'image' => NULL]);
   }
 

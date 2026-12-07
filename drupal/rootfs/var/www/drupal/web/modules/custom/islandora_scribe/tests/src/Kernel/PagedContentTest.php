@@ -2,6 +2,10 @@
 
 namespace Drupal\Tests\islandora_scribe\Kernel;
 
+use Drush\Log\DrushLoggerManager;
+use Drupal\Core\Session\AccountSwitcherInterface;
+use Drupal\islandora_scribe\Commands\ScribeCommands;
+use GuzzleHttp\Exception\ServerException;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\Query\QueryInterface;
@@ -22,6 +26,7 @@ use Drupal\taxonomy\TermInterface;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Middleware;
 use Psr\Log\NullLogger;
 
@@ -95,6 +100,7 @@ final class PagedContentTest extends KernelTestBase {
 ],
     ]);
     $page = $this->createMock(NodeInterface::class);
+    $page->method('id')->willReturn(200);
     $page->method('hasField')->willReturn(TRUE);
     $page->method('get')->willReturn($members);
     $association = $this->getMockBuilder(FieldItemList::class)->disableOriginalConstructor()->onlyMethods([
@@ -113,6 +119,11 @@ final class PagedContentTest extends KernelTestBase {
     $mediaStorage = $this->createMock(EntityStorageInterface::class);
     $mediaStorage->method('load')->with('300')->willReturn($source);
     $nodeStorage = $this->createMock(EntityStorageInterface::class);
+    $nodeQuery = $this->createMock(QueryInterface::class);
+    $nodeQuery->method('accessCheck')->willReturnSelf();
+    $nodeQuery->method('condition')->willReturnSelf();
+    $nodeQuery->method('execute')->willReturn([200 => 200]);
+    $nodeStorage->method('getQuery')->willReturn($nodeQuery);
     $nodeStorage->method('load')->willReturnCallback(fn($id) => (int) $id === 100 ? $this->book : $page);
     $term = $this->createMock(TermInterface::class);
     $term->method('id')->willReturn(5);
@@ -178,6 +189,161 @@ final class PagedContentTest extends KernelTestBase {
       'file_uri' => 'private://page.hocr',
       'uri_hash' => str_repeat('b', 64),
     ])->execute();
+  }
+
+  /**
+   * Plans only transcribed child Canvases, including missing mappings.
+   */
+  public function testPagedPullTargetsUseBookCanvasAndRevision(): void {
+    $this->http->append(new Response(200, [], json_encode(['items' => []])));
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [
+      ['id' => 'book-item', 'externalReferenceId' => 'book-uuid'],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode([
+      'item' => [
+        'id' => 'book-item',
+        'externalReferenceId' => 'book-uuid',
+        'sourceUrl' => 'https://repository.example/node/100/book-manifest',
+        'images' => [
+          ['id' => '7', 'canvasUri' => 'https://repository.example/node/100/canvas/300'],
+          ['id' => '8', 'canvasUri' => 'https://repository.example/node/100/canvas/301'],
+        ],
+      ],
+      'annotationRevisions' => [['itemImageId' => '7', 'revision' => '3']],
+    ])));
+    $plan = $this->integration->pullTargets(100);
+    self::assertTrue($plan['paged']);
+    self::assertCount(1, $plan['targets']);
+    self::assertSame(200, $plan['targets'][0]['node_id']);
+    self::assertSame(7, $plan['targets'][0]['image_id']);
+    self::assertSame('book-item', $plan['targets'][0]['item_id']);
+  }
+
+  /**
+   * A paged command processes valid pages after a bad Canvas is reported.
+   */
+  public function testPagedCommandContinuesAfterInvalidCanvas(): void {
+    require_once dirname(__DIR__, 3) . '/src/Commands/ScribeCommands.php';
+    $this->http->append(new Response(200, [], json_encode(['items' => []])));
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [
+      ['id' => 'book-item', 'externalReferenceId' => 'book-uuid'],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode([
+      'item' => [
+        'id' => 'book-item',
+        'externalReferenceId' => 'book-uuid',
+        'sourceUrl' => 'https://repository.example/node/100/book-manifest',
+        'images' => [
+          ['id' => '7', 'canvasUri' => 'https://repository.example/node/999/canvas/300'],
+          ['id' => '8', 'canvasUri' => 'https://repository.example/node/100/canvas/300'],
+        ],
+      ],
+      'annotationRevisions' => [
+        ['itemImageId' => '7', 'revision' => '3'],
+        ['itemImageId' => '8', 'revision' => '3'],
+      ],
+    ])));
+    $this->http->append(new Response(503));
+    $command = new ScribeCommands(
+      $this->integration,
+      $this->createMock(EntityTypeManagerInterface::class),
+      $this->createMock(AccountSwitcherInterface::class),
+    );
+    $command->setLogger($this->createMock(DrushLoggerManager::class));
+    try {
+      $command->pull(100, ['uid' => NULL, 'image' => NULL]);
+      self::fail('Expected page errors.');
+    }
+    catch (\RuntimeException $e) {
+      self::assertSame('2 of 2 pages or nodes could not be imported.', $e->getMessage());
+      $mapping = $this->container->get('database')->select('islandora_scribe_mapping', 'm')->fields('m')
+        ->condition('node_id', 200)->execute()->fetchAssoc();
+      self::assertSame(8, (int) $mapping['item_image_id']);
+    }
+  }
+
+  /**
+   * A missing page mapping is recovered before importing its revision.
+   */
+  public function testPagedPullRecoversMissingPageMapping(): void {
+    $this->http->append(new Response(503));
+    try {
+      $this->integration->pullTarget([
+        'node_id' => 200,
+        'book_id' => 100,
+        'manifest' => 'https://repository.example/node/100/book-manifest',
+        'canvas' => 'https://repository.example/node/100/canvas/300',
+        'item_id' => 'book-item',
+        'image_id' => 7,
+      ]);
+      self::fail('Expected the Scribe service to fail.');
+    }
+    catch (ServerException $e) {
+      $mapping = $this->container->get('database')->select('islandora_scribe_mapping', 'm')->fields('m')
+        ->condition('node_id', 200)->execute()->fetchAssoc();
+      self::assertSame('book-item', $mapping['item_id']);
+      self::assertSame('book-uuid', $mapping['external_reference_id']);
+      self::assertSame(100, (int) $mapping['book_node_id']);
+      self::assertSame(7, (int) $mapping['item_image_id']);
+      self::assertSame(1, (int) $mapping['ingest_complete']);
+    }
+  }
+
+  /**
+   * An existing different item must not be replaced during page recovery.
+   */
+  public function testPagedPullPreservesConflictingMapping(): void {
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+      'term_id' => 5,
+      'item_id' => 'other-item',
+      'item_image_id' => 8,
+      'external_reference_id' => 'book-uuid',
+    ])->condition('operation_id', str_repeat('a', 32))->execute();
+    $this->expectExceptionMessage('The page already has a different Scribe mapping.');
+    $this->integration->pullTarget([
+      'node_id' => 200,
+      'book_id' => 100,
+      'manifest' => 'https://repository.example/node/100/book-manifest',
+      'canvas' => 'https://repository.example/node/100/canvas/300',
+      'item_id' => 'book-item',
+      'image_id' => 7,
+    ]);
+  }
+
+  /**
+   * A page cannot be recovered from a Canvas belonging to another book.
+   */
+  public function testPagedPullRejectsUnrelatedCanvas(): void {
+    $this->http->append(new Response(200, [], json_encode(['items' => []])));
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [
+      ['id' => 'book-item', 'externalReferenceId' => 'book-uuid'],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode([
+      'item' => [
+        'id' => 'book-item',
+        'externalReferenceId' => 'book-uuid',
+        'sourceUrl' => 'https://repository.example/node/100/book-manifest',
+        'images' => [
+          ['id' => '7', 'canvasUri' => 'https://repository.example/node/999/canvas/300'],
+          ['id' => '8', 'canvasUri' => 'https://repository.example/node/100/canvas/300'],
+        ],
+      ],
+      'annotationRevisions' => [
+        ['itemImageId' => '7', 'revision' => '3'],
+        ['itemImageId' => '8', 'revision' => '3'],
+      ],
+    ])));
+    $plan = $this->integration->pullTargets(100);
+    self::assertSame(['Canvas is outside the book.'], $plan['errors']);
+    self::assertCount(1, $plan['targets']);
+    self::assertSame(8, $plan['targets'][0]['image_id']);
   }
 
   /**

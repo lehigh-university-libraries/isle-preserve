@@ -413,6 +413,171 @@ final class Integration {
   }
 
   /**
+   * Finds pull targets for a node or for the pages of a paged object.
+   */
+  public function pullTargets(int $nodeId): array {
+    $book = $this->entities->getStorage('node')->load($nodeId);
+    if (!$book) {
+      throw new \RuntimeException('Drupal node not found.');
+    }
+    if (!$this->isPagedContent($book)) {
+      return ['paged' => FALSE, 'targets' => [['node_id' => $nodeId]]];
+    }
+    $children = $this->entities->getStorage('node')->getQuery()->accessCheck(FALSE)
+      ->condition(IslandoraUtils::MEMBER_OF_FIELD, $nodeId)->execute();
+    $children = array_fill_keys(array_map('intval', array_values($children)), TRUE);
+    if (!$children) {
+      return ['paged' => TRUE, 'targets' => []];
+    }
+    $targets = [];
+    $errors = [];
+    foreach ($this->pullCandidateNodeIds() as $candidate) {
+      if (isset($children[$candidate])) {
+        $targets[$candidate] = ['node_id' => $candidate];
+      }
+    }
+    $ids = [];
+    $token = '';
+    $seen = [];
+    do {
+      $list = $this->itemRequest('ListItems', [
+        'query' => $book->uuid(),
+        'pageSize' => 100,
+        'pageToken' => $token,
+      ]);
+      foreach ($list['items'] ?? [] as $item) {
+        if (($item['externalReferenceId'] ?? '') === $book->uuid() && !empty($item['id'])) {
+          $ids[] = $item['id'];
+        }
+      }
+      $token = $list['nextPageToken'] ?? '';
+      if (!is_string($token) || ($token !== '' && isset($seen[$token]))) {
+        throw new \RuntimeException('Scribe returned an invalid item-list continuation.');
+      }
+      $seen[$token] = TRUE;
+    } while ($token !== '');
+    if (count($ids) > 1) {
+      throw new \RuntimeException('Multiple Scribe items match this paged object.');
+    }
+    if ($ids) {
+      $response = $this->itemRequest('GetItem', ['itemId' => $ids[0]]);
+      $item = $response['item'] ?? [];
+      $manifest = $item['sourceUrl'] ?? '';
+      $parts = is_string($manifest) ? parse_url($manifest) : FALSE;
+      if (($item['id'] ?? '') !== $ids[0] || ($item['externalReferenceId'] ?? '') !== $book->uuid() || !$parts || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host']) || ($parts['path'] ?? '') !== '/node/' . $nodeId . '/book-manifest' || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+        throw new \RuntimeException('The Scribe paged item does not match this object manifest.');
+      }
+      $revisions = [];
+      foreach ($response['annotationRevisions'] ?? [] as $entry) {
+        if (preg_match('/^[1-9][0-9]*$/D', (string) ($entry['itemImageId'] ?? '')) && preg_match('/^[1-9][0-9]*$/D', (string) ($entry['revision'] ?? ''))) {
+          $revisions[(string) $entry['itemImageId']] = TRUE;
+        }
+      }
+      $seenPages = [];
+      foreach ($item['images'] ?? [] as $image) {
+        $imageId = (string) ($image['id'] ?? '');
+        if (!isset($revisions[$imageId])) {
+          continue;
+        }
+        if ((string) (int) $imageId !== $imageId || !is_string($image['canvasUri'] ?? NULL)) {
+          $errors[] = 'Scribe returned an invalid page image.';
+          continue;
+        }
+        try {
+          $source = $this->sourceForCanvas($book, $manifest, $image['canvasUri']);
+        }
+        catch (\InvalidArgumentException $e) {
+          $errors[] = $e->getMessage();
+          continue;
+        }
+        $pageId = (int) $source->get(IslandoraUtils::MEDIA_OF_FIELD)->target_id;
+        if (!isset($children[$pageId])) {
+          $errors[] = 'Scribe returned an unrelated page.';
+          continue;
+        }
+        if (isset($seenPages[$pageId])) {
+          unset($targets[$pageId]);
+          $errors[] = 'Scribe returned a duplicate page: ' . $pageId . '.';
+          continue;
+        }
+        $seenPages[$pageId] = TRUE;
+        $targets[$pageId] = [
+          'node_id' => $pageId,
+          'book_id' => $nodeId,
+          'manifest' => $manifest,
+          'canvas' => $image['canvasUri'],
+          'item_id' => $ids[0],
+          'image_id' => (int) $imageId,
+        ];
+      }
+    }
+    ksort($targets, SORT_NUMERIC);
+    return ['paged' => TRUE, 'targets' => array_values($targets), 'errors' => $errors];
+  }
+
+  /**
+   * Binds a validated book Canvas to its page before importing the revision.
+   */
+  public function pullTarget(array $target): int {
+    if (empty($target['book_id'])) {
+      return $this->pullNode((int) $target['node_id']);
+    }
+    $book = $this->entities->getStorage('node')->load($target['book_id']);
+    if (!$book || !$this->isPagedContent($book)) {
+      throw new \RuntimeException('Paged object no longer exists.');
+    }
+    $source = $this->sourceForCanvas($book, $target['manifest'], $target['canvas']);
+    $pageId = (int) $source->get(IslandoraUtils::MEDIA_OF_FIELD)->target_id;
+    if ($pageId !== (int) $target['node_id']) {
+      throw new \RuntimeException('Page source changed; retry.');
+    }
+    $settings = $this->settings->get();
+    $term = $this->termForUri('https://discoverygarden.ca/use#hocr');
+    $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
+      ->condition('node_id', $pageId)->condition('term_id', $term->id())->execute()->fetchAssoc();
+    if ($mapping && $mapping['item_id']) {
+      if ((int) $mapping['workspace_id'] !== $settings['workspace_id'] || (int) $mapping['source_media_id'] !== (int) $source->id() || $mapping['item_id'] !== $target['item_id'] || (int) $mapping['item_image_id'] !== $target['image_id'] || $mapping['external_reference_id'] !== $book->uuid() || (!empty($mapping['book_node_id']) && (int) $mapping['book_node_id'] !== (int) $target['book_id'])) {
+        throw new \RuntimeException('The page already has a different Scribe mapping.');
+      }
+      return $this->pullNode($pageId);
+    }
+    if ($mapping && ($mapping['ingest_complete'] || (!empty($mapping['item_image_id']) && (int) $mapping['item_image_id'] !== $target['image_id']) || (!empty($mapping['book_node_id']) && (int) $mapping['book_node_id'] !== (int) $target['book_id']))) {
+      throw new \RuntimeException('The page has an inconsistent Scribe mapping; resolve it before retrying.');
+    }
+    $uri = $mapping ? $mapping['file_uri'] : 'private://derivatives/hocr/' . $pageId . '/' . $pageId . '-scribe.hocr';
+    $mapping = $this->reserve($source, $uri, $pageId, $mapping['media_bundle'] ?? 'file', (int) $term->id(), (int) ($mapping['context_id'] ?? 0));
+    $key = 'islandora_scribe:' . $mapping['operation_id'];
+    if (!$this->lock->acquire($key, 120)) {
+      throw new \RuntimeException('Page mapping is busy.');
+    }
+    $transaction = NULL;
+    try {
+      $transaction = $this->database->startTransaction();
+      $current = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
+        ->condition('operation_id', $mapping['operation_id'])->forUpdate()->execute()->fetchAssoc();
+      if (!$current || (int) $current['workspace_id'] !== $settings['workspace_id'] || (int) $current['source_media_id'] !== (int) $source->id() || $current['item_id']) {
+        throw new \RuntimeException('Page mapping changed; retry.');
+      }
+      $this->database->update('islandora_scribe_mapping')->fields([
+        'book_node_id' => (int) $target['book_id'],
+        'external_reference_id' => $book->uuid(),
+        'item_id' => $target['item_id'],
+        'item_image_id' => $target['image_id'],
+        'ingest_complete' => 1,
+      ])->condition('operation_id', $mapping['operation_id'])->execute();
+    }
+    catch (\Throwable $e) {
+      $transaction?->rollBack();
+      throw $e;
+    }
+    finally {
+      unset($transaction);
+      $this->lock->release($key);
+    }
+    return $this->pullNode($pageId);
+  }
+
+  /**
    * Recovers a node's Scribe mapping and imports its current revision.
    */
   public function pullNode(int $nodeId, ?int $selectedImageId = NULL): int {

@@ -68,15 +68,29 @@ final class ScribeCommands extends DrushCommands {
       $switched = TRUE;
     }
     try {
-      $nodeIds = $node_id === NULL ? $this->integration->pullCandidateNodeIds() : [$node_id];
-      $failures = 0;
-      foreach ($nodeIds as $id) {
+      $plan = $node_id === NULL
+        ? [
+          'paged' => TRUE,
+          'targets' => array_map(static fn($id) => ['node_id' => $id], $this->integration->pullCandidateNodeIds()),
+        ]
+        : $this->integration->pullTargets($node_id);
+      if ($plan['paged'] && $image !== NULL) {
+        throw new \InvalidArgumentException('--image cannot be used with a paged object.');
+      }
+      $targets = $plan['targets'];
+      $errors = $plan['errors'] ?? [];
+      $failures = count($errors);
+      foreach ($errors as $error) {
+        $this->logger()->error($error);
+      }
+      foreach ($targets as $target) {
+        $id = $target['node_id'];
         try {
-          $revision = $this->integration->pullNode($id, $image === NULL ? NULL : (int) $image);
+          $revision = $image === NULL ? $this->integration->pullTarget($target) : $this->integration->pullNode($id, (int) $image);
           $this->logger()->success("Drupal node $id imported through revision $revision.");
         }
         catch (\Throwable $e) {
-          if ($node_id !== NULL) {
+          if (!$plan['paged']) {
             throw $e;
           }
           $failures++;
@@ -85,9 +99,9 @@ final class ScribeCommands extends DrushCommands {
         }
       }
       if ($failures) {
-        throw new \RuntimeException("$failures of " . count($nodeIds) . ' nodes could not be imported.');
+        throw new \RuntimeException("$failures of " . (count($targets) + count($errors)) . ' pages or nodes could not be imported.');
       }
-      if (!$nodeIds) {
+      if (!$targets && !$failures) {
         $this->logger()->notice('No matching Scribe nodes were found.');
       }
     }
