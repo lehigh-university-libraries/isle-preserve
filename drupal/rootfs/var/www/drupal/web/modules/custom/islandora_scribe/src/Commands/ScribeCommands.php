@@ -19,8 +19,11 @@ final class ScribeCommands extends DrushCommands {
    *
    * This explicitly imports the current revision, including unpublished edits.
    *
+   * @param int $item_image_id
+   *   Scribe item image ID.
+   *
    * @command islandora-scribe:pull
-   * @param int $item_image_id Scribe item image ID.
+   *
    * @usage islandora-scribe:pull 5581
    *   Import the current Scribe revision for image 5581.
    */
