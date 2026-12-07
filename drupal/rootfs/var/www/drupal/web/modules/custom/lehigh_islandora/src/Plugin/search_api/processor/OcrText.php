@@ -197,12 +197,24 @@ class OcrText extends ProcessorPluginBase {
         }
       }
     }
+    $legacy_files = [];
+    foreach ($this->getFiles($node, FALSE) as $candidate) {
+      if (!$this->isWebVtt($candidate)) {
+        $legacy_files[] = $candidate;
+        continue;
+      }
+      $content = $this->readFile($candidate);
+      if ($content !== NULL && trim($content) !== '') {
+        $first_file ??= $candidate;
+        $parts[] = $content;
+      }
+    }
     if ($parts) {
       return [$first_file, implode("\n", $parts)];
     }
 
     // Preserve search coverage for legacy objects until hOCR is available.
-    foreach ($this->getFiles($node, FALSE) as $candidate) {
+    foreach ($legacy_files as $candidate) {
       $content = $this->readFile($candidate);
       if ($content !== NULL && trim($content) !== '') {
         return [$candidate, $content];
@@ -229,6 +241,7 @@ class OcrText extends ProcessorPluginBase {
   protected function readFile(FileInterface $file): ?string {
     $uri = $file->getFileUri();
     $extension = strtolower(pathinfo($uri, PATHINFO_EXTENSION));
+    $mime = strtolower(trim(explode(';', (string) $file->getMimeType(), 2)[0]));
     if ($file->getMimeType() === 'application/pdf' || $extension === 'pdf') {
       $stream = @fopen($uri, 'rb');
       if (!$stream) {
@@ -256,17 +269,20 @@ class OcrText extends ProcessorPluginBase {
         fclose($stream);
       }
     }
-    if (!str_starts_with((string) $file->getMimeType(), 'text/')
-      && $file->getMimeType() !== 'application/xhtml+xml'
-      && !in_array($extension, ['txt', 'text', 'hocr', 'html', 'htm', 'xml'], TRUE)) {
+    if (!str_starts_with($mime, 'text/')
+      && $mime !== 'application/xhtml+xml'
+      && !in_array($extension, ['txt', 'text', 'hocr', 'html', 'htm', 'xml', 'vtt'], TRUE)) {
       return NULL;
     }
     $text = @file_get_contents($uri);
     if ($text === FALSE) {
       return NULL;
     }
+    if ($extension === 'vtt' || $mime === 'text/vtt') {
+      return $this->webVttText($text);
+    }
     if (in_array($extension, ['hocr', 'html', 'htm', 'xml'], TRUE)
-      || in_array($file->getMimeType(), ['text/html', 'text/vnd.hocr+html', 'application/xhtml+xml'], TRUE)) {
+      || in_array($mime, ['text/html', 'text/vnd.hocr+html', 'application/xhtml+xml'], TRUE)) {
       $document = new \DOMDocument();
       $previous = libxml_use_internal_errors(TRUE);
       try {
@@ -287,6 +303,49 @@ class OcrText extends ProcessorPluginBase {
       }
     }
     return $text;
+  }
+
+  /**
+   * Identifies WebVTT regardless of its filename or configured media bundle.
+   */
+  protected function isWebVtt(FileInterface $file): bool {
+    $extension = strtolower(pathinfo((string) $file->getFileUri(), PATHINFO_EXTENSION));
+    $mime = strtolower(trim(explode(';', (string) $file->getMimeType(), 2)[0]));
+    return $extension === 'vtt' || $mime === 'text/vtt';
+  }
+
+  /**
+   * Extracts cue text without WebVTT headers, identifiers, or timestamps.
+   */
+  protected function webVttText(string $text): string {
+    $parts = [];
+    $in_cue = FALSE;
+    $in_metadata = FALSE;
+    foreach (preg_split('/\r\n|\r|\n/', $text) as $line) {
+      if ($in_metadata) {
+        if (trim($line) === '') {
+          $in_metadata = FALSE;
+        }
+        continue;
+      }
+      if (!$in_cue && preg_match('/^(?:NOTE(?:\s|$)|STYLE\s*$|REGION\s*$)/', $line)) {
+        $in_metadata = TRUE;
+        continue;
+      }
+      if (preg_match('/^\s*(?:\d+:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d+:)?\d{2}:\d{2}\.\d{3}(?:\s|$)/', $line)) {
+        $in_cue = TRUE;
+      }
+      elseif (trim($line) === '') {
+        $in_cue = FALSE;
+      }
+      elseif ($in_cue) {
+        $content = html_entity_decode(strip_tags($line), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (trim($content) !== '') {
+          $parts[] = trim($content);
+        }
+      }
+    }
+    return preg_replace('/\s+/u', ' ', implode(' ', $parts)) ?? '';
   }
 
   /**

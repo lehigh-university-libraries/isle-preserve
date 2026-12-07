@@ -64,7 +64,7 @@ final class OcrTextTest extends UnitTestCase {
     $processor = $this->getMockBuilder(OcrText::class)->disableOriginalConstructor()
       ->onlyMethods(['getFiles', 'getHocrFiles', 'getChildNodes', 'readFile'])->getMock();
     $processor->method('getChildNodes')->willReturn([$child]);
-    $processor->method('getFiles')->willReturnMap([[$node, TRUE, [$transcript]]]);
+    $processor->method('getFiles')->willReturnMap([[$node, TRUE, [$transcript]], [$node, FALSE, []]]);
     $processor->method('getHocrFiles')->willReturnMap([[$node, []], [$child, [$hocr]]]);
     $processor->method('readFile')->willReturnMap([[$transcript, 'Transcript'], [$hocr, 'Scribe text']]);
     $select = new \ReflectionMethod(OcrText::class, 'getIndexContent');
@@ -90,6 +90,52 @@ final class OcrTextTest extends UnitTestCase {
     finally {
       unlink($path);
     }
+  }
+
+  /**
+   * VTT cue boundaries and voice tags do not interrupt full-text phrases.
+   */
+  public function testWebVttTextExtraction(): void {
+    $path = tempnam(sys_get_temp_dir(), 'vtt-');
+    $vtt = "WEBVTT\r\n\r\nNOTE private note\r\n00:00:01.000 --> 00:00:02.000\r\nignore me\r\n\r\n1\r\n00:00:00.500 --> 00:00:04.000 align:start\r\n<v Joe>And now you're back</v>\r\n\r\n2\r\n00:00:04.100 --> 00:00:06.000\r\nfrom <i>outer</i> space &amp; beyond.\r\n";
+    file_put_contents($path, $vtt);
+    try {
+      $file = $this->createMock(FileInterface::class);
+      $file->method('getFileUri')->willReturn($path);
+      $file->method('getMimeType')->willReturn('text/vtt; charset=utf-8');
+      $processor = (new \ReflectionClass(OcrText::class))->newInstanceWithoutConstructor();
+      $read = new \ReflectionMethod(OcrText::class, 'readFile');
+      $this->assertSame("And now you're back from outer space & beyond.", $read->invoke($processor, $file));
+    }
+    finally {
+      unlink($path);
+    }
+  }
+
+  /**
+   * VTT contributes even when another transcription or legacy OCR exists.
+   */
+  public function testWebVttAlongsideOtherText(): void {
+    $node = $this->createMock(NodeInterface::class);
+    $transcript = $this->createMock(FileInterface::class);
+    $legacy = $this->createMock(FileInterface::class);
+    $vtt = $this->createMock(FileInterface::class);
+    $vtt->method('getFileUri')->willReturn('public://captions.vtt');
+    $processor = $this->getMockBuilder(OcrText::class)->disableOriginalConstructor()
+      ->onlyMethods(['getFiles', 'getHocrFiles', 'getChildNodes', 'readFile'])->getMock();
+    $processor->method('getChildNodes')->willReturn([]);
+    $processor->method('getHocrFiles')->willReturn([]);
+    $processor->method('getFiles')->willReturnMap([
+      [$node, TRUE, [$transcript]],
+      [$node, FALSE, [$legacy, $vtt]],
+    ]);
+    $processor->method('readFile')->willReturnMap([
+      [$transcript, 'Transcript'],
+      [$legacy, 'Old OCR'],
+      [$vtt, 'back from outer space'],
+    ]);
+    $select = new \ReflectionMethod(OcrText::class, 'getIndexContent');
+    $this->assertSame([$transcript, "Transcript\nback from outer space"], $select->invoke($processor, $node));
   }
 
   /**

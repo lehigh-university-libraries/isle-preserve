@@ -422,3 +422,13 @@ function lehigh_islandora_post_update_index_hocr_text() {
     $index->reindex();
   }
 }
+
+/**
+ * Reindex discovery records after WebVTT cue text extraction changes.
+ */
+function lehigh_islandora_post_update_index_vtt_text() {
+  $index = \Drupal::entityTypeManager()->getStorage('search_api_index')->load('default_solr_index');
+  if ($index) {
+    $index->reindex();
+  }
+}
