@@ -43,7 +43,15 @@ final class PullForm extends FormBase {
     $options = $node ? $this->integration->pullOptionsForNode($node) : [];
     $form['#cache']['max-age'] = 0;
     if (!$options) {
-      $form['empty'] = ['#markup' => $this->t('No accessible Scribe pages are available.')];
+      $form['image'] = ['#type' => 'hidden', '#value' => 0];
+      $form['description'] = ['#markup' => $this->t('Find and import the Scribe transcription for this node, including unpublished edits.')];
+      $form['scribe_image_id'] = [
+        '#type' => 'number',
+        '#title' => $this->t('Scribe image ID'),
+        '#description' => $this->t('Required only when the matching Scribe item contains multiple images.'),
+        '#min' => 1,
+      ];
+      $form['actions']['submit'] = ['#type' => 'submit', '#value' => $this->t('Pull transcription')];
       return $form;
     }
     $form['image'] = [
@@ -63,11 +71,12 @@ final class PullForm extends FormBase {
   public function submitForm(array &$form, FormStateInterface $form_state) {
     $node = $this->getRouteMatch()->getParameter('node');
     $imageId = (int) $form_state->getValue('image');
-    if (!$node instanceof NodeInterface || !$node->access('update') || !isset($this->integration->pullOptionsForNode($node)[$imageId])) {
+    if (!$node instanceof NodeInterface || !$this->integration->canPullNode($node) || ($imageId && !isset($this->integration->pullOptionsForNode($node)[$imageId]))) {
       throw new AccessDeniedHttpException();
     }
     try {
-      $revision = $this->integration->pull($imageId);
+      $selected = $form_state->getValue('scribe_image_id');
+      $revision = $imageId ? $this->integration->pull($imageId) : $this->integration->pullNode((int) $node->id(), $selected ? (int) $selected : NULL);
       $this->messenger()->addStatus($this->t('Imported Scribe revision @revision.', ['@revision' => $revision]));
       $form_state->setRedirect('entity.node.canonical', ['node' => $node->id()]);
     }

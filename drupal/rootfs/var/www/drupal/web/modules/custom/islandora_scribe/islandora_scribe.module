@@ -38,19 +38,34 @@ function islandora_scribe_node_view(array &$build, EntityInterface $entity, Enti
     return;
   }
   $build['#cache']['max-age'] = 0;
+  $build['scribe_pull'] = [
+    '#type' => 'link',
+    '#title' => t('Pull transcription from Scribe'),
+    '#url' => Url::fromRoute('islandora_scribe.pull', ['node' => $entity->id()]),
+    '#attributes' => ['class' => ['button']],
+    '#weight' => 100,
+  ];
   try {
-    $options = \Drupal::service('islandora_scribe.integration')->pullOptionsForNode($entity);
+    $mapping = \Drupal::service('islandora_scribe.integration')->editorForNode($entity);
+    $settings = \Drupal::service('islandora_scribe.settings')->get();
+    if ($mapping) {
+      $build['scribe_editor'] = [
+        '#type' => 'link',
+        '#title' => t('Edit transcription in Scribe'),
+        '#url' => Url::fromUri($settings['base_url'] . '/editor', [
+          'query' => [
+            'itemId' => $mapping['item_id'],
+            'itemImageId' => $mapping['item_image_id'],
+            'workspace_id' => $settings['workspace_id'],
+          ],
+        ]),
+        '#attributes' => ['class' => ['button'], 'target' => '_blank', 'rel' => 'noopener noreferrer'],
+        '#weight' => 101,
+      ];
+    }
   }
   catch (\RuntimeException $e) {
-    return;
-  }
-  if ($options) {
-    $build['scribe_pull'] = [
-      '#type' => 'link',
-      '#title' => t('Pull transcription from Scribe'),
-      '#url' => Url::fromRoute('islandora_scribe.pull', ['node' => $entity->id()]),
-      '#weight' => 100,
-    ];
+    // Keep the pull link available even when the integration is unavailable.
   }
 }
 

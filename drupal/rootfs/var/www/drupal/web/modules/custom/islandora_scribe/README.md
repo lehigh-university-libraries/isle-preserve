@@ -196,10 +196,13 @@ applied immediately when received; failures remain in the durable queue and
 the webhook returns an error so Scribe can retry delivery.
 
 To pull a node without waiting for an event or cron, run
-`drush islandora-scribe:pull 453354` with the Drupal node ID. This imports the
+`drush islandora-scribe:pull 453354 --uid=1` with the Drupal node ID and an active Drupal user allowed to create file media. This imports the
 current canonical revision, including unpublished edits. The command can recover
 an incomplete or missing mapping by finding exactly one single-image Scribe item
-with the source media UUID. It requires `items:read` and `annotations:read` on
+with the source media UUID. If that item has multiple images, pass `--image=SCRIBE_IMAGE_ID`.
+Omit the node ID to find mapped nodes and nodes whose source media UUID appears
+in Scribe: `drush islandora-scribe:pull --uid=1`. The batch continues after a
+node fails and reports an error status if any pull failed. It requires `items:read` and `annotations:read` on
 the configured workspace key. Resolve ambiguous matches before importing.
 Editors with update access can also use **Pull transcription from Scribe** for
 already mapped pages.

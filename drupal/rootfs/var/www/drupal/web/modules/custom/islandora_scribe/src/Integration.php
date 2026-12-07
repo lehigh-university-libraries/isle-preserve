@@ -79,6 +79,55 @@ final class Integration {
   }
 
   /**
+   * Finds an editor target for a node or its mapped pages.
+   */
+  public function editorForNode(NodeInterface $node): array|false {
+    $settings = $this->settings->get();
+    $term = $this->termForUri('https://discoverygarden.ca/use#hocr');
+    $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m', ['item_id', 'item_image_id'])
+      ->condition('workspace_id', $settings['workspace_id'])->condition('node_id', $node->id())
+      ->condition('term_id', $term->id())->condition('item_id', '', '<>')
+      ->isNotNull('item_image_id')->execute()->fetchAssoc();
+    if ($mapping && (int) $mapping['item_image_id'] > 0) {
+      return $mapping;
+    }
+    $options = $this->pullOptionsForNode($node);
+    if ($options) {
+      $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m', ['item_id', 'item_image_id'])
+        ->condition('workspace_id', $settings['workspace_id'])->condition('item_image_id', array_key_first($options))->execute()->fetchAssoc();
+      if ($mapping && $mapping['item_id']) {
+        return $mapping;
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Checks access to every existing hOCR derivative before a web pull.
+   */
+  public function canPullNode(NodeInterface $node): bool {
+    if (!$node->access('update')) {
+      return FALSE;
+    }
+    $term = $this->termForUri('https://discoverygarden.ca/use#hocr');
+    $storage = $this->entities->getStorage('media');
+    $ids = $storage->getQuery()->accessCheck(FALSE)
+      ->condition(IslandoraUtils::MEDIA_OF_FIELD, $node->id())
+      ->condition(IslandoraUtils::MEDIA_USAGE_FIELD, $term->id())
+      ->range(0, 2)->execute();
+    if (count($ids) > 1) {
+      return FALSE;
+    }
+    foreach ($ids as $id) {
+      $media = $storage->load($id);
+      if (!$media || !$media->access('update')) {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  /**
    * Reserve the destination before emitting a derivative request.
    */
   public function reserve(MediaInterface $source, string $uri, int $nodeId, string $bundle, int $termId, int $contextId = 0): array {
@@ -322,9 +371,51 @@ final class Integration {
   }
 
   /**
+   * Finds mapped nodes and nodes whose source media occurs in Scribe.
+   *
+   * @return int[]
+   *   Unique Drupal node IDs.
+   */
+  public function pullCandidateNodeIds(): array {
+    $settings = $this->settings->get();
+    $rows = $this->database->select('islandora_scribe_mapping', 'm')->fields('m', ['node_id'])
+      ->condition('workspace_id', $settings['workspace_id'])->condition('node_id', 0, '>')->execute()->fetchCol();
+    $ids = array_fill_keys(array_map('intval', $rows), TRUE);
+    $storage = $this->entities->getStorage('media');
+    $token = '';
+    $seenTokens = [];
+    do {
+      $list = $this->itemRequest('ListItems', ['pageSize' => 100, 'pageToken' => $token]);
+      foreach ($list['items'] ?? [] as $item) {
+        $reference = $item['externalReferenceId'] ?? '';
+        if (!is_string($reference) || $reference === '') {
+          continue;
+        }
+        foreach ($storage->loadByProperties(['uuid' => $reference]) as $media) {
+          if ($media->hasField(IslandoraUtils::MEDIA_OF_FIELD)) {
+            foreach ($media->get(IslandoraUtils::MEDIA_OF_FIELD)->getValue() as $value) {
+              if ((int) ($value['target_id'] ?? 0) > 0) {
+                $ids[(int) $value['target_id']] = TRUE;
+              }
+            }
+          }
+        }
+      }
+      $token = $list['nextPageToken'] ?? '';
+      if (!is_string($token) || ($token !== '' && isset($seenTokens[$token]))) {
+        throw new \RuntimeException('Scribe returned an invalid item-list continuation.');
+      }
+      $seenTokens[$token] = TRUE;
+    } while ($token !== '');
+    $result = array_keys($ids);
+    sort($result, SORT_NUMERIC);
+    return $result;
+  }
+
+  /**
    * Recovers a node's Scribe mapping and imports its current revision.
    */
-  public function pullNode(int $nodeId): int {
+  public function pullNode(int $nodeId, ?int $selectedImageId = NULL): int {
     $settings = $this->settings->get();
     $node = $this->entities->getStorage('node')->load($nodeId);
     if (!$node) {
@@ -334,6 +425,12 @@ final class Integration {
     $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
       ->condition('node_id', $nodeId)->condition('term_id', $term->id())
       ->condition('workspace_id', $settings['workspace_id'])->execute()->fetchAssoc();
+    if ($selectedImageId !== NULL && $selectedImageId < 1) {
+      throw new \InvalidArgumentException('A positive Scribe image ID is required.');
+    }
+    if ($mapping && $mapping['item_image_id'] && $selectedImageId !== NULL && (int) $mapping['item_image_id'] !== $selectedImageId) {
+      throw new \RuntimeException('The selected image conflicts with the existing mapping.');
+    }
     $source = NULL;
     if (!$mapping) {
       $sourceTerm = $this->termForUri('http://pcdm.org/use#ServiceFile');
@@ -364,13 +461,14 @@ final class Integration {
         }
       }
       if ($token !== '' || count($matches) !== 1) {
-        throw new \RuntimeException('Expected exactly one Scribe item for the source media; resolve missing or ambiguous matches.');
+        throw new \RuntimeException('Expected exactly one Scribe item for the source media; found ' . count($matches) . ($token !== '' ? ' (search incomplete).' : '.'));
       }
       $item = $this->itemRequest('GetItem', ['itemId' => $matches[0]])['item'] ?? [];
       $images = $item['images'] ?? [];
-      $imageId = $images[0]['id'] ?? '';
-      if (($item['id'] ?? '') !== $matches[0] || ($item['externalReferenceId'] ?? '') !== $mapping['external_reference_id'] || count($images) !== 1 || !preg_match('/^[1-9][0-9]*$/D', (string) $imageId) || (string) (int) $imageId !== (string) $imageId) {
-        throw new \RuntimeException('The matching Scribe item must contain exactly one valid image.');
+      $matchedImages = array_values(array_filter($images, static fn($image) => $selectedImageId === NULL || (string) ($image['id'] ?? '') === (string) $selectedImageId));
+      $imageId = $matchedImages[0]['id'] ?? '';
+      if (($item['id'] ?? '') !== $matches[0] || ($item['externalReferenceId'] ?? '') !== $mapping['external_reference_id'] || count($matchedImages) !== 1 || !preg_match('/^[1-9][0-9]*$/D', (string) $imageId) || (string) (int) $imageId !== (string) $imageId) {
+        throw new \RuntimeException('The matching Scribe item must contain exactly one selected image; use --image=ID to select one.');
       }
       if ($source) {
         $mapping = $this->reserve($source, $uri, $nodeId, 'file', (int) $term->id());

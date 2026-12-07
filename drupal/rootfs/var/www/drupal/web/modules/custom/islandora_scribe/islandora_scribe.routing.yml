@@ -54,3 +54,14 @@ islandora_scribe.book:
   methods: [POST]
   options:
     no_cache: TRUE
+islandora_scribe.editor:
+  path: '/node/{node}/scribe-editor'
+  defaults:
+    _controller: '\Drupal\islandora_scribe\Controller\EditorController::open'
+    _title: 'Edit in Scribe'
+  requirements:
+    _custom_access: '\Drupal\islandora_scribe\Controller\EditorController::access'
+  options:
+    parameters:
+      node:
+        type: entity:node

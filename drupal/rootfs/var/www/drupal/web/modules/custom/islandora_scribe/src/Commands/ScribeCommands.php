@@ -2,34 +2,103 @@
 
 namespace Drupal\islandora_scribe\Commands;
 
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Session\AccountSwitcherInterface;
 use Drupal\islandora_scribe\Integration;
 use Drush\Commands\DrushCommands;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
  * Pulls Scribe transcription into its mapped Islandora derivative.
  */
 final class ScribeCommands extends DrushCommands {
 
-  public function __construct(private Integration $integration) {
+  /**
+   * Constructs the command service.
+   *
+   * @param \Drupal\islandora_scribe\Integration $integration
+   *   The Scribe integration.
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entities
+   *   The entity type manager.
+   * @param \Drupal\Core\Session\AccountSwitcherInterface $accounts
+   *   The account switcher.
+   */
+  public function __construct(private Integration $integration, private EntityTypeManagerInterface $entities, private AccountSwitcherInterface $accounts) {
     parent::__construct();
   }
 
   /**
-   * Import the current canonical Scribe revision for a Drupal node.
+   * Import current Scribe revisions for a node or all matching nodes.
    *
    * This explicitly imports the current revision, including unpublished edits.
    *
    * @param int $node_id
-   *   Drupal node ID.
+   *   Drupal node ID. Omit to discover and pull matching nodes.
+   * @param array $options
+   *   Command options.
    *
    * @command islandora-scribe:pull
    *
-   * @usage islandora-scribe:pull 453354
-   *   Import the current Scribe revision for node 453354.
+   * @option uid Drupal user ID with permission to create file media.
+   * @option image Scribe item image ID when the matching item has multiple images.
+   *
+   * @usage islandora-scribe:pull 453354 --uid=1
+   *   Import the current Scribe revision as Drupal user 1.
+   * @usage islandora-scribe:pull --uid=1
+   *   Discover and import all matching nodes.
    */
-  public function pull(int $node_id): void {
-    $revision = $this->integration->pullNode($node_id);
-    $this->logger()->success("Drupal node $node_id imported through revision $revision.");
+  public function pull(?int $node_id = NULL, array $options = ['uid' => self::REQ, 'image' => self::REQ]): void {
+    $uid = $options['uid'];
+    $image = $options['image'];
+    foreach (['uid' => $uid, 'image' => $image] as $name => $value) {
+      if ($value !== NULL && (!is_scalar($value) || !preg_match('/^[1-9][0-9]*$/D', (string) $value) || (string) (int) $value !== (string) $value)) {
+        throw new \InvalidArgumentException("--$name must be a positive integer.");
+      }
+    }
+    if ($node_id === NULL && $image !== NULL) {
+      throw new \InvalidArgumentException('--image requires a node ID.');
+    }
+    $switched = FALSE;
+    if ($uid !== NULL) {
+      $account = $this->entities->getStorage('user')->load((int) $uid);
+      if (!$account || !$account->isActive()) {
+        throw new \InvalidArgumentException('The specified Drupal user does not exist or is blocked.');
+      }
+      $this->accounts->switchTo($account);
+      $switched = TRUE;
+    }
+    try {
+      $nodeIds = $node_id === NULL ? $this->integration->pullCandidateNodeIds() : [$node_id];
+      $failures = 0;
+      foreach ($nodeIds as $id) {
+        try {
+          $revision = $this->integration->pullNode($id, $image === NULL ? NULL : (int) $image);
+          $this->logger()->success("Drupal node $id imported through revision $revision.");
+        }
+        catch (\Throwable $e) {
+          if ($node_id !== NULL) {
+            throw $e;
+          }
+          $failures++;
+          $message = $e instanceof AccessDeniedHttpException ? 'Cannot create derivative media; use --uid for an authorized Drupal user.' : $e->getMessage();
+          $this->logger()->error("Drupal node $id: " . $message);
+        }
+      }
+      if ($failures) {
+        throw new \RuntimeException("$failures of " . count($nodeIds) . ' nodes could not be imported.');
+      }
+      if (!$nodeIds) {
+        $this->logger()->notice('No matching Scribe nodes were found.');
+      }
+    }
+    catch (AccessDeniedHttpException $e) {
+      throw new \RuntimeException('Cannot create derivative media. Run with --uid=USER_ID for an active user allowed to create file media.', 0, $e);
+    }
+    finally {
+      if ($switched) {
+        $this->accounts->switchBack();
+      }
+    }
   }
 
 }

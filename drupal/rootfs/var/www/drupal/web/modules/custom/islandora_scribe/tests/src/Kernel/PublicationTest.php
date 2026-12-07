@@ -2,6 +2,13 @@
 
 namespace Drupal\Tests\islandora_scribe\Kernel;
 
+use Drush\Log\DrushLoggerManager;
+use Drupal\Core\Field\FieldItemListInterface;
+use Drupal\Core\Access\AccessResult;
+use Drupal\islandora_scribe\Controller\EditorController;
+use Drupal\islandora_scribe\Commands\ScribeCommands;
+use Drupal\Core\Session\AccountSwitcherInterface;
+use Drupal\user\UserInterface;
 use GuzzleHttp\Middleware;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\islandora\IslandoraUtils;
@@ -176,6 +183,11 @@ final class PublicationTest extends KernelTestBase {
     $sourceMedia = $this->createMock(MediaInterface::class);
     $sourceMedia->method('id')->willReturn(1);
     $sourceMedia->method('uuid')->willReturn('source-uuid');
+    $sourceMedia->method('hasField')->with(IslandoraUtils::MEDIA_OF_FIELD)->willReturn(TRUE);
+    $sourceField = $this->createMock(FieldItemListInterface::class);
+    $sourceField->method('getValue')->willReturn([['target_id' => 201]]);
+    $sourceMedia->method('get')->with(IslandoraUtils::MEDIA_OF_FIELD)->willReturn($sourceField);
+    $storage->method('loadByProperties')->willReturnCallback(fn($properties) => $properties['uuid'] === 'source-uuid' ? [$sourceMedia] : []);
     $utils->method('getMediaWithTerm')->willReturn($sourceMedia);
     $this->integration = new Integration($database, $this->container->get('queue'), $this->container->get('lock'), $entities, $source, new Client([
       'handler' => $handler,
@@ -264,6 +276,149 @@ final class PublicationTest extends KernelTestBase {
     self::assertSame(4, $this->integration->pull(7));
     self::assertSame(4, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
     self::assertSame(0, (int) $this->container->get('queue')->get('islandora_scribe_publication', TRUE)->numberOfItems());
+  }
+
+  /**
+   * Bulk discovery includes mapped nodes and source media found in Scribe.
+   */
+  public function testDiscoverPullCandidates(): void {
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [['externalReferenceId' => 'source-uuid']],
+      'nextPageToken' => 'next-page',
+    ])));
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [['externalReferenceId' => 'source-uuid']],
+    ])));
+    self::assertSame([200, 201], $this->integration->pullCandidateNodeIds());
+    self::assertCount(2, $this->requests);
+  }
+
+  /**
+   * A bulk pull continues after individual node failures.
+   */
+  public function testDrushBulkContinuesAfterFailures(): void {
+    require_once dirname(__DIR__, 3) . '/src/Commands/ScribeCommands.php';
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [['externalReferenceId' => 'source-uuid']],
+    ])));
+    $entities = $this->createMock(EntityTypeManagerInterface::class);
+    $switcher = $this->createMock(AccountSwitcherInterface::class);
+    $command = new ScribeCommands($this->integration, $entities, $switcher);
+    $command->setLogger($this->createMock(DrushLoggerManager::class));
+    $this->expectExceptionMessage('2 of 2 nodes could not be imported.');
+    $command->pull(NULL, ['uid' => NULL, 'image' => NULL]);
+  }
+
+  /**
+   * Drush restores the selected Drupal account after an import failure.
+   */
+  public function testDrushRestoresSelectedAccountOnFailure(): void {
+    require_once dirname(__DIR__, 3) . '/src/Commands/ScribeCommands.php';
+    $account = $this->createMock(UserInterface::class);
+    $account->method('isActive')->willReturn(TRUE);
+    $users = $this->createMock(EntityStorageInterface::class);
+    $users->method('load')->with(1)->willReturn($account);
+    $entities = $this->createMock(EntityTypeManagerInterface::class);
+    $entities->method('getStorage')->with('user')->willReturn($users);
+    $switcher = $this->createMock(AccountSwitcherInterface::class);
+    $switcher->expects(self::once())->method('switchTo')->with($account);
+    $switcher->expects(self::once())->method('switchBack');
+    $command = new ScribeCommands($this->integration, $entities, $switcher);
+    try {
+      $command->pull(200, ['uid' => '1', 'image' => NULL]);
+      self::fail('Expected the Scribe lookup to fail.');
+    }
+    catch (\OutOfBoundsException $e) {
+      self::assertStringContainsString('Mock queue is empty', $e->getMessage());
+    }
+  }
+
+  /**
+   * A correlated image can be edited even before its first ingest completes.
+   */
+  public function testEditorTargetForIncompleteNodeMapping(): void {
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+      'term_id' => 5,
+      'ingest_complete' => 0,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('id')->willReturn(200);
+    self::assertSame(['item_id' => 'item-1', 'item_image_id' => '7'], $this->integration->editorForNode($node));
+  }
+
+  /**
+   * The edit tab follows node update access and the current mapping.
+   */
+  public function testEditorTabAccess(): void {
+    require_once dirname(__DIR__, 3) . '/src/Controller/EditorController.php';
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+      'term_id' => 5,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $settings = new RuntimeSettings(new Settings([
+      'islandora_scribe' => [
+        'base_url' => 'https://scribe.example',
+        'workspace_id' => 42,
+        'webhook_secret' => str_repeat('w', 32),
+        'correlation_secret' => str_repeat('c', 32),
+        'api_key' => 'test-read-key',
+      ],
+    ]));
+    $controller = new EditorController($this->integration, $settings);
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('id')->willReturn(200);
+    $node->method('access')->willReturn(AccessResult::allowed());
+    self::assertTrue($controller->access($node)->isAllowed());
+    self::assertStringContainsString('itemImageId=7', $controller->open($node)->getTargetUrl());
+  }
+
+  /**
+   * Web recovery must not bypass access to an existing derivative.
+   */
+  public function testWebPullRequiresDerivativeUpdateAccess(): void {
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('id')->willReturn(200);
+    $node->method('access')->willReturn(TRUE);
+    self::assertFalse($this->integration->canPullNode($node));
+  }
+
+  /**
+   * A requested image must belong to the matching Scribe item.
+   */
+  public function testPullNodeSelectsImageWithinMatchingItem(): void {
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+      'term_id' => 5,
+      'media_bundle' => 'file',
+      'item_id' => '',
+      'item_image_id' => NULL,
+      'ingest_complete' => 0,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [
+      ['id' => 'item-1', 'externalReferenceId' => 'source-uuid'],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode([
+      'item' => [
+        'id' => 'item-1',
+        'externalReferenceId' => 'source-uuid',
+        'images' => [['id' => '6'], ['id' => '7']],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->export(4);
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->export(4);
+    self::assertSame(4, $this->integration->pullNode(200, 7));
+    self::assertSame(7, (int) $this->integration->mapping($this->mapping['operation_id'])['item_image_id']);
   }
 
   /**

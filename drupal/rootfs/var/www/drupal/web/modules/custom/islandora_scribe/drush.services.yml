@@ -1,6 +1,6 @@
 services:
   islandora_scribe.commands:
     class: Drupal\islandora_scribe\Commands\ScribeCommands
-    arguments: ['@islandora_scribe.integration']
+    arguments: ['@islandora_scribe.integration', '@entity_type.manager', '@account_switcher']
     tags:
       - { name: drush.command }
