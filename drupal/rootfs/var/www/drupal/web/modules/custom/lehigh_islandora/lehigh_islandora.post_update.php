@@ -412,3 +412,13 @@ function lehigh_islandora_post_update_pfaffs_saturday_press(&$sandbox): string {
   $sandbox['#finished'] = 1;
   return 'Corrected Saturday Press and moved ' . $sandbox['moved'] . ' additional items.';
 }
+
+/**
+ * Reindex discovery records to include text from hOCR derivatives.
+ */
+function lehigh_islandora_post_update_index_hocr_text() {
+  $index = \Drupal::entityTypeManager()->getStorage('search_api_index')->load('default_solr_index');
+  if ($index) {
+    $index->reindex();
+  }
+}

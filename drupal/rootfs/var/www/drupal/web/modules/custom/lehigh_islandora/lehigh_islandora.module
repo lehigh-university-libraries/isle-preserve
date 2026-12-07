@@ -306,6 +306,7 @@ function lehigh_islandora_hide_hocr($node) {
  * Implements hook_ENTITY_TYPE_insert().
  */
 function lehigh_islandora_media_insert(EntityInterface $media) {
+  lehigh_islandora_track_transcription_media($media);
   $dispatcher = \Drupal::service('event_dispatcher');
   $event = new MediaInsertEvent($media);
   $dispatcher->dispatch($event, MediaInsertEvent::NAME);
@@ -334,6 +335,10 @@ function lehigh_islandora_media_insert(EntityInterface $media) {
  * Implements hook_ENTITY_TYPE_update().
  */
 function lehigh_islandora_media_update(EntityInterface $media) {
+  lehigh_islandora_track_transcription_media($media);
+  if ($media->getOriginal()) {
+    lehigh_islandora_track_transcription_media($media->getOriginal());
+  }
   if (isset($media->field_media_of) &&
     !$media->field_media_of->isEmpty() &&
     !is_null($media->field_media_of->entity)) {
@@ -345,6 +350,7 @@ function lehigh_islandora_media_update(EntityInterface $media) {
  * Implements hook_ENTITY_TYPE_delete().
  */
 function lehigh_islandora_media_delete(EntityInterface $media) {
+  lehigh_islandora_track_transcription_media($media);
   if ($media->bundle() == 'image' &&
     !$media->field_media_use->isEmpty() &&
     !$media->field_media_of->isEmpty() &&
@@ -361,6 +367,56 @@ function lehigh_islandora_media_delete(EntityInterface $media) {
     !$media->field_media_of->isEmpty() &&
     !is_null($media->field_media_of->entity)) {
     lehigh_islandora_clear_disk_cache($media->field_media_of->entity);
+  }
+}
+
+/**
+ * Marks a transcription's node and its parents for search reindexing.
+ */
+function lehigh_islandora_track_transcription_media(EntityInterface $media) {
+  if (!$media->hasField('field_media_use') || !$media->hasField('field_media_of')) {
+    return;
+  }
+  $relevant = FALSE;
+  foreach ($media->get('field_media_use')->referencedEntities() as $term) {
+    $uri = $term->hasField('field_external_uri') ? ($term->get('field_external_uri')->uri ?? '') : '';
+    if (in_array($uri, ['https://discoverygarden.ca/use#hocr', 'http://pcdm.org/use#ExtractedText'], TRUE) || (int) $term->id() === 20) {
+      $relevant = TRUE;
+      break;
+    }
+  }
+  if (!$relevant) {
+    return;
+  }
+  foreach ($media->get('field_media_of')->referencedEntities() as $node) {
+    lehigh_islandora_track_hocr_nodes($node);
+  }
+}
+
+/**
+ * Marks a node and its immediate parents for discovery reindexing.
+ */
+function lehigh_islandora_track_hocr_nodes(EntityInterface $node) {
+  $index = \Drupal::entityTypeManager()->getStorage('search_api_index')->load('default_solr_index');
+  if (!$index || !$index->status() || !$index->hasValidTracker()) {
+    return;
+  }
+  $datasource = $index->getDatasource('entity:node');
+  $nodes = [$node];
+  if ($node->hasField('field_member_of')) {
+    $nodes = array_merge($nodes, $node->get('field_member_of')->referencedEntities());
+  }
+  $ids = [];
+  foreach ($nodes as $indexed_node) {
+    foreach ($indexed_node->getTranslationLanguages() as $language) {
+      $id = $datasource->getItemId($indexed_node->getTranslation($language->getId())->getTypedData());
+      if ($id !== NULL) {
+        $ids[$id] = $id;
+      }
+    }
+  }
+  if ($ids) {
+    $index->trackItemsUpdated('entity:node', array_values($ids));
   }
 }
 
@@ -502,6 +558,7 @@ function lehigh_islandora_set_parent_thumbnail($node) {
  * Implements hook_ENTITY_TYPE_insert().
  */
 function lehigh_islandora_node_insert(EntityInterface $entity) {
+  lehigh_islandora_track_hocr_nodes($entity);
   lehigh_islandora_clear_disk_cache($entity);
   \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidateForNode($entity);
   if ($entity->hasField('field_input_source') &&
@@ -530,6 +587,10 @@ function lehigh_islandora_node_insert(EntityInterface $entity) {
  * Implements hook_ENTITY_TYPE_update().
  */
 function lehigh_islandora_node_update(EntityInterface $entity) {
+  lehigh_islandora_track_hocr_nodes($entity);
+  if ($entity->getOriginal()) {
+    lehigh_islandora_track_hocr_nodes($entity->getOriginal());
+  }
   lehigh_islandora_clear_disk_cache($entity);
   \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidateForNode($entity, $entity->getOriginal());
 }
@@ -538,6 +599,7 @@ function lehigh_islandora_node_update(EntityInterface $entity) {
  * Implements hook_ENTITY_TYPE_delete().
  */
 function lehigh_islandora_node_delete(EntityInterface $entity) {
+  lehigh_islandora_track_hocr_nodes($entity);
   lehigh_islandora_clear_disk_cache($entity);
   \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidateForNode($entity);
 }

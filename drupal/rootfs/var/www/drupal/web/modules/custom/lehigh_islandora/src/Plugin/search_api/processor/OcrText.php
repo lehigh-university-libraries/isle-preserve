@@ -170,18 +170,57 @@ class OcrText extends ProcessorPluginBase {
   }
 
   /**
-   * Selects the first readable transcript, then falls back to OCR.
+   * Combines transcripts and page hOCR, with legacy OCR as a fallback.
    */
   protected function getIndexContent(NodeInterface $node): array {
-    foreach ([TRUE, FALSE] as $transcript) {
-      foreach ($this->getFiles($node, $transcript) as $candidate) {
+    $parts = [];
+    $first_file = NULL;
+    foreach ($this->getFiles($node, TRUE) as $candidate) {
+      $content = $this->readFile($candidate);
+      if ($content !== NULL && trim($content) !== '') {
+        $first_file = $candidate;
+        $parts[] = $content;
+        break;
+      }
+    }
+
+    // Page nodes are excluded from the discovery index, so collect their
+    // hOCR on the parent as well as hOCR attached directly to this node.
+    $nodes = array_merge([$node], $this->getChildNodes($node));
+    foreach ($nodes as $source_node) {
+      foreach ($this->getHocrFiles($source_node) as $candidate) {
         $content = $this->readFile($candidate);
         if ($content !== NULL && trim($content) !== '') {
-          return [$candidate, $content];
+          $first_file ??= $candidate;
+          $parts[] = $content;
+          break;
         }
       }
     }
+    if ($parts) {
+      return [$first_file, implode("\n", $parts)];
+    }
+
+    // Preserve search coverage for legacy objects until hOCR is available.
+    foreach ($this->getFiles($node, FALSE) as $candidate) {
+      $content = $this->readFile($candidate);
+      if ($content !== NULL && trim($content) !== '') {
+        return [$candidate, $content];
+      }
+    }
     return [NULL, NULL];
+  }
+
+  /**
+   * Loads children visible to anonymous discovery users.
+   */
+  protected function getChildNodes(NodeInterface $node): array {
+    $storage = $this->entityTypeManager->getStorage('node');
+    $ids = $storage->getQuery()->accessCheck(FALSE)
+      ->condition('field_member_of', $node->id())->execute();
+    $anonymous = new AnonymousUserSession();
+    return array_values(array_filter($storage->loadMultiple($ids),
+      static fn($child) => $child->access('view', $anonymous)));
   }
 
   /**
@@ -218,11 +257,36 @@ class OcrText extends ProcessorPluginBase {
       }
     }
     if (!str_starts_with((string) $file->getMimeType(), 'text/')
+      && $file->getMimeType() !== 'application/xhtml+xml'
       && !in_array($extension, ['txt', 'text', 'hocr', 'html', 'htm', 'xml'], TRUE)) {
       return NULL;
     }
     $text = @file_get_contents($uri);
-    return $text === FALSE ? NULL : $text;
+    if ($text === FALSE) {
+      return NULL;
+    }
+    if (in_array($extension, ['hocr', 'html', 'htm', 'xml'], TRUE)
+      || in_array($file->getMimeType(), ['text/html', 'text/vnd.hocr+html', 'application/xhtml+xml'], TRUE)) {
+      $document = new \DOMDocument();
+      $previous = libxml_use_internal_errors(TRUE);
+      try {
+        if (!$document->loadHTML('<?xml encoding="UTF-8">' . $text, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
+          return NULL;
+        }
+        $xpath = new \DOMXPath($document);
+        $words = $xpath->query('//*[contains(concat(" ", normalize-space(@class), " "), " ocrx_word ") or contains(concat(" ", normalize-space(@class), " "), " ocr_word ")]');
+        $parts = [];
+        foreach ($words as $word) {
+          $parts[] = trim($word->textContent);
+        }
+        return implode(' ', $parts);
+      }
+      finally {
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+      }
+    }
+    return $text;
   }
 
   /**
@@ -237,12 +301,29 @@ class OcrText extends ProcessorPluginBase {
    *   Accessible files in deterministic order.
    */
   protected function getFiles(NodeInterface $node, bool $transcript): array {
+    return $this->findFiles($node, $transcript ? 'transcript' : 'ocr');
+  }
+
+  /**
+   * Finds hOCR media attached to a node.
+   */
+  protected function getHocrFiles(NodeInterface $node): array {
+    return $this->findFiles($node, 'hocr');
+  }
+
+  /**
+   * Finds published, anonymously accessible files by media use.
+   */
+  protected function findFiles(NodeInterface $node, string $use): array {
     $media_storage = $this->entityTypeManager->getStorage('media');
     $query = $media_storage->getQuery();
 
     $query->condition('field_media_of', $node->id());
-    if ($transcript) {
+    if ($use === 'transcript') {
       $query->condition('field_media_use', 20);
+    }
+    elseif ($use === 'hocr') {
+      $query->condition('field_media_use.entity:taxonomy_term.field_external_uri.uri', 'https://discoverygarden.ca/use#hocr');
     }
     else {
       $query->condition('field_media_use.entity:taxonomy_term.field_external_uri.uri', 'http://pcdm.org/use#ExtractedText');
