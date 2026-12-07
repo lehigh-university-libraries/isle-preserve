@@ -296,6 +296,7 @@ final class Integration {
       throw new \RuntimeException('Derivative busy.');
     }
     $transaction = NULL;
+    $stage = 'mapping';
     try {
       $transaction = $this->database->startTransaction();
       // Fence expired lock leases with a database row lock as well.
@@ -310,7 +311,9 @@ final class Integration {
         throw new \RuntimeException('Scribe mapping unavailable.');
       }
       if ((int) $event['revision'] > (int) $mapping['last_revision']) {
+        $stage = 'export';
         $bytes = $this->export($mapping, (int) $event['revision']);
+        $stage = 'save derivative';
         if (!$mapping['derivative_media_id'] && !empty($mapping['book_node_id'])) {
           $node = $this->entities->getStorage('node')->load($mapping['node_id']);
           $type = $this->entities->getStorage('media_type')->load($mapping['media_bundle']);
@@ -359,8 +362,10 @@ final class Integration {
     }
     catch (\Throwable $e) {
       $transaction?->rollBack();
-      $this->logger->warning('Scribe publication failed for operation @operation; queued for retry.', [
+      $this->logger->warning('Scribe publication failed at @stage for operation @operation, revision @revision; queued for retry.', [
+        '@stage' => $stage,
         '@operation' => $event['operation_id'],
+        '@revision' => $event['revision'],
       ]);
       throw new \RuntimeException('Scribe publication requires retry.');
     }
