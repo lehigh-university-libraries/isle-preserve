@@ -222,6 +222,59 @@ final class PublicationTest extends KernelTestBase {
   }
 
   /**
+   * Immediate delivery removes only successfully applied queue items.
+   */
+  public function testImmediateDeliveryAndDurableRetry(): void {
+    $queue = $this->container->get('queue')->get('islandora_scribe_publication', TRUE);
+    $event = $this->event('immediate', 2);
+    $queueId = $this->integration->accept($event);
+    self::assertGreaterThan(0, $queueId);
+    $this->export(2);
+    $this->integration->applyNow($event['id'], $queueId);
+    self::assertSame(0, (int) $queue->numberOfItems());
+    self::assertSame(2, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
+
+    $event = $this->event('retry-immediate', 3);
+    $queueId = $this->integration->accept($event);
+    $this->http->append(new Response(503));
+    try {
+      $this->integration->applyNow($event['id'], $queueId);
+      self::fail('Expected export failure.');
+    }
+    catch (\RuntimeException $e) {
+      self::assertSame(1, (int) $queue->numberOfItems());
+    }
+    $this->export(3);
+    $this->integration->applyNow($event['id'], $queueId);
+    self::assertSame(0, (int) $queue->numberOfItems());
+  }
+
+  /**
+   * An explicit pull imports the exact current mapped image revision.
+   */
+  public function testPullCurrentRevision(): void {
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->export(4);
+    self::assertSame(4, $this->integration->pull(7));
+    self::assertSame(4, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
+    self::assertSame(0, (int) $this->container->get('queue')->get('islandora_scribe_publication', TRUE)->numberOfItems());
+  }
+
+  /**
+   * A single-image completion is eligible for immediate import.
+   */
+  public function testSingleImageCompletion(): void {
+    $event = $this->event('single-completed', 2);
+    $event['type'] = 'dev.scribe.transcription.completed';
+    $event['data']['revision'] = 2;
+    unset($event['data']['publishedRevision']);
+    $queueId = $this->integration->accept($event);
+    $this->export(2);
+    $this->integration->applyNow($event['id'], $queueId);
+    self::assertSame(2, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
+  }
+
+  /**
    * Tests read key validation.
    */
   public function testReadKeyValidation(): void {
@@ -468,9 +521,7 @@ final class PublicationTest extends KernelTestBase {
     $this->integration->accept($event);
     $this->integration->apply('book-completed');
     self::assertSame(3, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
-    $single = $this->mapping;
-    $this->expectException(\InvalidArgumentException::class);
-    SignedEvent::publication($event, $single);
+    self::assertSame(3, SignedEvent::publication($event, $this->mapping));
   }
 
   /**

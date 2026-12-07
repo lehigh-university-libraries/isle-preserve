@@ -7,6 +7,17 @@ islandora_scribe.webhook:
   methods: [POST]
   options:
     no_cache: TRUE
+islandora_scribe.pull:
+  path: '/node/{node}/scribe-pull'
+  defaults:
+    _form: '\Drupal\islandora_scribe\Form\PullForm'
+    _title: 'Pull transcription from Scribe'
+  requirements:
+    _entity_access: 'node.update'
+  options:
+    parameters:
+      node:
+        type: entity:node
 islandora_scribe.correlation:
   path: '/islandora-scribe/correlation'
   defaults:

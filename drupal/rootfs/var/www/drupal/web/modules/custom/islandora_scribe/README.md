@@ -109,7 +109,7 @@ Islandora's existing node-update plus create-media access check and JWT auth.
 Apply ingress body limits of 64 KiB for the two signed JSON endpoints, and the
 normal derivative upload limit for the PUT endpoint.
 
-Run Drupal cron or a supervised
+Webhooks attempt the import immediately; run Drupal cron or a supervised
 `drush queue:run islandora_scribe_publication` worker. The publication queue
 must use Drupal's reliable **database queue on the same database connection**;
 the module rejects other backends because acceptance and enqueue must commit
@@ -190,8 +190,18 @@ failure followed by retry before bulk ingestion.
 The exact-revision export can return `aborted` if Scribe has already advanced
 its canonical draft. The module never substitutes the current revision. Such
 an event remains queued until its exact export succeeds or a later publication
-advances the mapping, after which it is safely skipped. Draft saves and
-transcription completion events never update Drupal.
+advances the mapping, after which it is safely skipped. Draft saves alone do
+not update Drupal. Signed transcription completion and publication events are
+applied immediately when received; failures remain in the durable queue and
+the webhook returns an error so Scribe can retry delivery.
+
+To explicitly pull a mapped image without waiting for an event or cron, run
+`drush islandora-scribe:pull 5581` with the Scribe item image ID. This imports
+the current canonical revision, including unpublished edits. The command needs
+an existing mapping and the configured `annotations:read` key. It checks the
+exact revision during export; retry the command if the page changes meanwhile.
+Editors with update access to the object, page and existing derivative can also
+choose **Pull transcription from Scribe** on the object page and select a page.
 
 Published updates stage a new managed `.hocr` file, save the media reference,
 and advance the mapping in a database transaction. Old managed files remain

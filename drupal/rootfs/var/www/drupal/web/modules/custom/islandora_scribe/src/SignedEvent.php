@@ -55,9 +55,6 @@ final class SignedEvent {
       }
     }
     $field = $event['type'] === 'dev.scribe.transcription.completed' ? 'revision' : 'publishedRevision';
-    if ($field === 'revision' && empty($mapping['book_node_id'])) {
-      throw new \InvalidArgumentException('Completion requires a book mapping.');
-    }
     if (!is_int($data[$field] ?? NULL) || $data[$field] < 1) {
       throw new \InvalidArgumentException('Invalid publication revision.');
     }

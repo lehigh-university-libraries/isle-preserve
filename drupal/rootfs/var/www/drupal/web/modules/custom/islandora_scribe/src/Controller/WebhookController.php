@@ -74,7 +74,10 @@ final class WebhookController extends ControllerBase {
         $this->integration->correlate($data);
       }
       else {
-        $this->integration->accept($data);
+        $queueId = $this->integration->accept($data);
+        if ($queueId !== NULL) {
+          $this->integration->applyNow($data['id'], $queueId);
+        }
       }
       return new Response('', 204);
     }

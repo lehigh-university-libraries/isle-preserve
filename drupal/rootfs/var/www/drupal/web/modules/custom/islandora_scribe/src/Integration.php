@@ -53,6 +53,32 @@ final class Integration {
   }
 
   /**
+   * Lists mapped images the current user may update for a page or book.
+   */
+  public function pullOptionsForNode(NodeInterface $node): array {
+    $query = $this->database->select('islandora_scribe_mapping', 'm')
+      ->fields('m', ['item_image_id', 'node_id', 'derivative_media_id'])
+      ->condition('workspace_id', $this->settings->get()['workspace_id'])
+      ->condition('ingest_complete', 1)
+      ->isNotNull('item_image_id')
+      ->condition('item_id', '', '<>')
+      ->orderBy('node_id')
+      ->range(0, 1000);
+    $or = $query->orConditionGroup()->condition('node_id', $node->id())->condition('book_node_id', $node->id());
+    $query->condition($or);
+    $options = [];
+    foreach ($query->execute() as $row) {
+      $page = $this->entities->getStorage('node')->load($row->node_id);
+      $media = $row->derivative_media_id ? $this->entities->getStorage('media')->load($row->derivative_media_id) : NULL;
+      if (!$page || !$page->access('update') || ($row->derivative_media_id && (!$media || !$media->access('update')))) {
+        continue;
+      }
+      $options[(int) $row->item_image_id] = $page->label() . ' (Scribe image ' . $row->item_image_id . ')';
+    }
+    return $options;
+  }
+
+  /**
    * Reserve the destination before emitting a derivative request.
    */
   public function reserve(MediaInterface $source, string $uri, int $nodeId, string $bundle, int $termId, int $contextId = 0): array {
@@ -221,14 +247,14 @@ final class Integration {
   /**
    * Queues a verified publication event for its mapped derivative.
    */
-  public function accept(array $event): void {
+  public function accept(array $event): ?int {
     // The controller verifies signatures first. Only publication events update
     // derivatives; acknowledge unrelated events so Scribe does not retry them.
     if (!in_array($event['type'] ?? '', [
       'dev.scribe.annotations.published',
       'dev.scribe.transcription.completed',
     ], TRUE)) {
-      return;
+      return NULL;
     }
     $data = $event['data'] ?? [];
     if (!is_array($data) || !is_int($data['workspaceId'] ?? NULL) || $data['workspaceId'] !== $this->settings->get()['workspace_id'] || !is_int($data['itemImageId'] ?? NULL)) {
@@ -236,10 +262,7 @@ final class Integration {
     }
     $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')->condition('workspace_id', $data['workspaceId'])->condition('item_image_id', $data['itemImageId'])->execute()->fetchAssoc();
     if (!$mapping) {
-      return;
-    }
-    if (($event['type'] ?? '') === 'dev.scribe.transcription.completed' && empty($mapping['book_node_id'])) {
-      return;
+      return NULL;
     }
     if ((!$mapping['derivative_media_id'] && empty($mapping['book_node_id'])) || !$mapping['ingest_complete']) {
       throw new \InvalidArgumentException('Unknown derivative.');
@@ -257,7 +280,11 @@ final class Integration {
           if ($existing['operation_id'] !== $mapping['operation_id'] || (int) $existing['revision'] !== $revision) {
             throw new \InvalidArgumentException('Event ID conflict.');
           }
-          return;
+          $queued = $this->database->select('queue', 'q')->fields('q', ['item_id'])
+            ->condition('name', 'islandora_scribe_publication')
+            ->condition('data', serialize(['event_id' => $event['id']]))
+            ->execute()->fetchField();
+          return $queued ? (int) $queued : 0;
         }
         $this->database->insert('islandora_scribe_event')->fields([
           'event_id' => $event['id'],
@@ -266,9 +293,10 @@ final class Integration {
         ])->execute();
         // Use the database queue so event and queue item commit together.
         $queue = $this->queues->get('islandora_scribe_publication', TRUE);
-        if (!$queue instanceof DatabaseQueue || !$queue->createItem(['event_id' => $event['id']])) {
+        if (!$queue instanceof DatabaseQueue || !($queueId = $queue->createItem(['event_id' => $event['id']]))) {
           throw new \RuntimeException('Scribe requires the durable database queue.');
         }
+        return (int) $queueId;
       }
       catch (\Throwable $e) {
         $transaction->rollBack();
@@ -281,6 +309,90 @@ final class Integration {
     finally {
       $this->lock->release($key);
     }
+  }
+
+  /**
+   * Applies an accepted event immediately, retaining its queue item on failure.
+   */
+  public function applyNow(string $eventId, int $queueId): void {
+    $this->apply($eventId);
+    if ($queueId > 0) {
+      $this->queues->get('islandora_scribe_publication', TRUE)->deleteItem((object) ['item_id' => $queueId]);
+    }
+  }
+
+  /**
+   * Pulls the current canonical revision for one mapped Scribe image.
+   */
+  public function pull(int $itemImageId): int {
+    if ($itemImageId < 1) {
+      throw new \InvalidArgumentException('A positive Scribe image ID is required.');
+    }
+    $settings = $this->settings->get();
+    $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
+      ->condition('workspace_id', $settings['workspace_id'])->condition('item_image_id', $itemImageId)->execute()->fetchAssoc();
+    if (!$mapping || !$mapping['item_id'] || !$mapping['ingest_complete']) {
+      throw new \RuntimeException('No completed Scribe mapping exists for this image.');
+    }
+    $response = $this->http->request('POST', $settings['base_url'] . '/scribe.v1.AnnotationService/GetAnnotationPage', [
+      'headers' => [
+        'X-Scribe-API-Key' => $settings['api_key'],
+        'X-Scribe-Workspace-ID' => (string) $settings['workspace_id'],
+        'Connect-Protocol-Version' => '1',
+      ],
+      'json' => ['itemImageId' => (string) $itemImageId],
+      'connect_timeout' => 10,
+      'timeout' => 100,
+      'read_timeout' => 10,
+      'allow_redirects' => FALSE,
+      'stream' => TRUE,
+    ]);
+    $body = $response->getBody();
+    $json = '';
+    $deadline = microtime(TRUE) + 100;
+    try {
+      while (!$body->eof() && strlen($json) <= 46000000) {
+        if (microtime(TRUE) >= $deadline) {
+          throw new \RuntimeException('Scribe annotation response timed out.');
+        }
+        $chunk = $body->read(65536);
+        if ($chunk === '' && !$body->eof()) {
+          throw new \RuntimeException('Scribe annotation response stalled.');
+        }
+        $json .= $chunk;
+      }
+    }
+    finally {
+      $body->close();
+    }
+    if (strlen($json) > 46000000) {
+      throw new \RuntimeException('Scribe annotation response exceeds limit.');
+    }
+    $data = json_decode($json, TRUE, 16, JSON_THROW_ON_ERROR);
+    $revision = $data['revision'] ?? '';
+    if ((string) ($data['itemImageId'] ?? '') !== (string) $itemImageId || !is_scalar($revision) || !preg_match('/^[1-9][0-9]*$/D', (string) $revision) || (string) (int) $revision !== (string) $revision) {
+      throw new \RuntimeException('Invalid Scribe annotation response.');
+    }
+    $revision = (int) $revision;
+    $eventId = 'drush-' . hash('sha256', $mapping['operation_id'] . ':' . $revision);
+    $event = [
+      'specversion' => '1.0',
+      'id' => $eventId,
+      'type' => 'dev.scribe.annotations.published',
+      'data' => [
+        'workspaceId' => (int) $mapping['workspace_id'],
+        'itemId' => $mapping['item_id'],
+        'itemImageId' => $itemImageId,
+        'externalReferenceId' => $mapping['external_reference_id'],
+        'publishedRevision' => $revision,
+      ],
+    ];
+    $queueId = $this->accept($event);
+    if ($queueId === NULL) {
+      throw new \RuntimeException('Scribe mapping is not eligible for import.');
+    }
+    $this->applyNow($eventId, $queueId);
+    return $revision;
   }
 
   /**

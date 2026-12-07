@@ -1,0 +1,6 @@
+services:
+  islandora_scribe.commands:
+    class: Drupal\islandora_scribe\Commands\ScribeCommands
+    arguments: ['@islandora_scribe.integration']
+    tags:
+      - { name: drush.command }
