@@ -171,9 +171,15 @@ final class PublicationTest extends KernelTestBase {
     $this->http = new MockHandler();
     $handler = HandlerStack::create($this->http);
     $handler->push(Middleware::history($this->requests));
+    $utils = $this->createMock(IslandoraUtils::class);
+    $utils->method('getTermForUri')->willReturn($term);
+    $sourceMedia = $this->createMock(MediaInterface::class);
+    $sourceMedia->method('id')->willReturn(1);
+    $sourceMedia->method('uuid')->willReturn('source-uuid');
+    $utils->method('getMediaWithTerm')->willReturn($sourceMedia);
     $this->integration = new Integration($database, $this->container->get('queue'), $this->container->get('lock'), $entities, $source, new Client([
       'handler' => $handler,
-    ]), $settings, $files, $fileSystem, new NullLogger(), $this->createMock(IslandoraUtils::class));
+    ]), $settings, $files, $fileSystem, new NullLogger(), $utils);
     $this->mapping = [
       'operation_id' => str_repeat('a', 32),
       'workspace_id' => 42,
@@ -258,6 +264,95 @@ final class PublicationTest extends KernelTestBase {
     self::assertSame(4, $this->integration->pull(7));
     self::assertSame(4, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
     self::assertSame(0, (int) $this->container->get('queue')->get('islandora_scribe_publication', TRUE)->numberOfItems());
+  }
+
+  /**
+   * A node pull heals a missing correlation and initial derivative.
+   */
+  public function testPullNodeRecoversIncompleteMapping(): void {
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+      'term_id' => 5,
+      'media_bundle' => 'file',
+      'item_id' => '',
+      'item_image_id' => NULL,
+      'ingest_complete' => 0,
+      'derivative_media_id' => NULL,
+      'derivative_file_id' => 0,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [
+      ['id' => 'item-1', 'externalReferenceId' => 'source-uuid'],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode([
+      'item' => [
+        'id' => 'item-1',
+        'externalReferenceId' => 'source-uuid',
+        'images' => [['id' => '7']],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->export(4);
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->export(4);
+    self::assertSame(4, $this->integration->pullNode(200));
+    $mapping = $this->integration->mapping($this->mapping['operation_id']);
+    self::assertSame('item-1', $mapping['item_id']);
+    self::assertSame(7, (int) $mapping['item_image_id']);
+    self::assertSame(1, (int) $mapping['ingest_complete']);
+    self::assertSame(4, (int) $mapping['last_revision']);
+  }
+
+  /**
+   * Creates a missing mapping and derivative for a node.
+   */
+  public function testPullNodeCreatesMissingMapping(): void {
+    $this->container->get('database')->delete('islandora_scribe_mapping')->execute();
+    $this->targetExists = FALSE;
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [
+      ['id' => 'item-1', 'externalReferenceId' => 'source-uuid'],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode([
+      'item' => [
+        'id' => 'item-1',
+        'externalReferenceId' => 'source-uuid',
+        'images' => [['id' => '7']],
+      ],
+    ])));
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->export(4);
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->export(4);
+    self::assertSame(4, $this->integration->pullNode(200));
+    $mapping = $this->container->get('database')->select('islandora_scribe_mapping', 'm')->fields('m')->execute()->fetchAssoc();
+    self::assertSame(200, (int) $mapping['node_id']);
+    self::assertSame(7, (int) $mapping['item_image_id']);
+    self::assertSame(1, (int) $mapping['ingest_complete']);
+  }
+
+  /**
+   * Refuses to guess when multiple Scribe items match the source.
+   */
+  public function testPullNodeRejectsAmbiguousMatches(): void {
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+      'term_id' => 5,
+      'media_bundle' => 'file',
+      'item_id' => '',
+      'item_image_id' => NULL,
+      'ingest_complete' => 0,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $this->http->append(new Response(200, [], json_encode([
+      'items' => [
+      ['id' => 'item-1', 'externalReferenceId' => 'source-uuid'],
+      ['id' => 'item-2', 'externalReferenceId' => 'source-uuid'],
+      ],
+    ])));
+    $this->expectExceptionMessage('Expected exactly one Scribe item');
+    $this->integration->pullNode(200);
   }
 
   /**

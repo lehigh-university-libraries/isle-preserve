@@ -17,7 +17,7 @@ $settings['islandora_scribe'] = [
   'workspace_id' => 42, // PHP integer.
   'webhook_secret' => file_get_contents('/run/secrets/SCRIBE_WEBHOOK_SECRET'),
   'correlation_secret' => file_get_contents('/run/secrets/SCRIBE_CORRELATION_SECRET'),
-  // A protected workspace key with annotations:read only.
+  // A protected workspace key with items:read and annotations:read.
   'api_key' => trim(file_get_contents('/run/secrets/SCRIBE_READ_API_KEY')),
 ];
 ```
@@ -28,7 +28,7 @@ The correlation secret is shared only with the Scyllaridae service; the
 webhook secret is shared only with Scribe's webhook subscription.
 
 Create a protected API key for Drupal in the configured Scribe
-workspace, granting only `annotations:read`. Drupal sends it server-side as
+workspace, granting `items:read` and `annotations:read`. Drupal sends it server-side as
 `X-Scribe-API-Key` with `X-Scribe-Workspace-ID` when exporting published hOCR.
 Keep this key in protected settings or a mounted secret; it never goes into
 configuration sync or editor links. Drupal does not require JWT issuance or
@@ -195,13 +195,14 @@ not update Drupal. Signed transcription completion and publication events are
 applied immediately when received; failures remain in the durable queue and
 the webhook returns an error so Scribe can retry delivery.
 
-To explicitly pull a mapped image without waiting for an event or cron, run
-`drush islandora-scribe:pull 5581` with the Scribe item image ID. This imports
-the current canonical revision, including unpublished edits. The command needs
-an existing mapping and the configured `annotations:read` key. It checks the
-exact revision during export; retry the command if the page changes meanwhile.
-Editors with update access to the object, page and existing derivative can also
-choose **Pull transcription from Scribe** on the object page and select a page.
+To pull a node without waiting for an event or cron, run
+`drush islandora-scribe:pull 453354` with the Drupal node ID. This imports the
+current canonical revision, including unpublished edits. The command can recover
+an incomplete or missing mapping by finding exactly one single-image Scribe item
+with the source media UUID. It requires `items:read` and `annotations:read` on
+the configured workspace key. Resolve ambiguous matches before importing.
+Editors with update access can also use **Pull transcription from Scribe** for
+already mapped pages.
 
 Published updates stage a new managed `.hocr` file, save the media reference,
 and advance the mapping in a database transaction. Old managed files remain
@@ -230,7 +231,7 @@ Drupal's cache. No database schema change is needed for this authentication chan
 
 Create these files on the Compose host, outside Git:
 
-- `secrets/SCRIBE_READ_API_KEY`: a workspace key with only `annotations:read`.
+- `secrets/SCRIBE_READ_API_KEY`: a workspace key with `items:read` and `annotations:read`.
 - `secrets/SCRIBE_WEBHOOK_SECRET`: the signing secret registered with Scribe.
 - `secrets/SCRIBE_CORRELATION_SECRET`: the same correlation signing secret used by Scyllaridae.
 

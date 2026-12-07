@@ -322,6 +322,132 @@ final class Integration {
   }
 
   /**
+   * Recovers a node's Scribe mapping and imports its current revision.
+   */
+  public function pullNode(int $nodeId): int {
+    $settings = $this->settings->get();
+    $node = $this->entities->getStorage('node')->load($nodeId);
+    if (!$node) {
+      throw new \RuntimeException('Drupal node not found.');
+    }
+    $term = $this->termForUri('https://discoverygarden.ca/use#hocr');
+    $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
+      ->condition('node_id', $nodeId)->condition('term_id', $term->id())
+      ->condition('workspace_id', $settings['workspace_id'])->execute()->fetchAssoc();
+    if (!$mapping) {
+      $sourceTerm = $this->termForUri('http://pcdm.org/use#ServiceFile');
+      $source = $this->utils->getMediaWithTerm($node, $sourceTerm);
+      if (!$source) {
+        throw new \RuntimeException('No service file exists for this node.');
+      }
+      $uri = 'private://derivatives/hocr/' . $nodeId . '/' . $nodeId . '-scribe.hocr';
+      $mapping = $this->reserve($source, $uri, $nodeId, 'file', (int) $term->id());
+    }
+    if (empty($mapping['item_id']) || empty($mapping['item_image_id'])) {
+      $matches = [];
+      $token = '';
+      for ($page = 0; $page < 100; $page++) {
+        $list = $this->itemRequest('ListItems', [
+          'query' => $mapping['external_reference_id'],
+          'pageSize' => 100,
+          'pageToken' => $token,
+        ]);
+        foreach ($list['items'] ?? [] as $item) {
+          if (($item['externalReferenceId'] ?? '') === $mapping['external_reference_id'] && !empty($item['id'])) {
+            $matches[] = $item['id'];
+          }
+        }
+        $token = $list['nextPageToken'] ?? '';
+        if ($token === '') {
+          break;
+        }
+      }
+      if ($token !== '' || count($matches) !== 1) {
+        throw new \RuntimeException('Expected exactly one Scribe item for the source media; resolve missing or ambiguous matches.');
+      }
+      $item = $this->itemRequest('GetItem', ['itemId' => $matches[0]])['item'] ?? [];
+      $images = $item['images'] ?? [];
+      $imageId = $images[0]['id'] ?? '';
+      if (($item['id'] ?? '') !== $matches[0] || ($item['externalReferenceId'] ?? '') !== $mapping['external_reference_id'] || count($images) !== 1 || !preg_match('/^[1-9][0-9]*$/D', (string) $imageId) || (string) (int) $imageId !== (string) $imageId) {
+        throw new \RuntimeException('The matching Scribe item must contain exactly one valid image.');
+      }
+      $this->correlate([
+        'operationId' => $mapping['operation_id'],
+        'workspaceId' => $settings['workspace_id'],
+        'externalReferenceId' => $mapping['external_reference_id'],
+        'contextId' => (int) $mapping['context_id'],
+        'itemId' => $item['id'],
+        'itemImageId' => (int) $imageId,
+      ]);
+      $mapping = $this->mapping($mapping['operation_id']);
+    }
+    if (!$mapping['ingest_complete']) {
+      $page = $this->itemRequest('GetAnnotationPage', ['itemImageId' => (string) $mapping['item_image_id']], 'AnnotationService');
+      $revision = $page['revision'] ?? '';
+      if ((string) ($page['itemImageId'] ?? '') !== (string) $mapping['item_image_id'] || !preg_match('/^[1-9][0-9]*$/D', (string) $revision) || (string) (int) $revision !== (string) $revision) {
+        throw new \RuntimeException('No valid Scribe annotation revision exists for this image.');
+      }
+      $bytes = $this->export($mapping, (int) $revision);
+      $mediaType = $this->entities->getStorage('media_type')->load($mapping['media_bundle']);
+      if (!$mediaType) {
+        throw new \RuntimeException('The mapped derivative media type does not exist.');
+      }
+      $stream = fopen('php://temp', 'w+b');
+      fwrite($stream, $bytes);
+      rewind($stream);
+      try {
+        $this->initialDerivative($mapping['operation_id'], $node, $mediaType, $term, $stream, $mapping['file_uri']);
+      }
+      finally {
+        fclose($stream);
+      }
+    }
+    return $this->pull((int) $mapping['item_image_id']);
+  }
+
+  /**
+   * Makes a bounded authenticated Scribe lookup.
+   */
+  private function itemRequest(string $method, array $payload, string $service = 'ItemService'): array {
+    $settings = $this->settings->get();
+    $response = $this->http->request('POST', $settings['base_url'] . '/scribe.v1.' . $service . '/' . $method, [
+      'headers' => [
+        'X-Scribe-API-Key' => $settings['api_key'],
+        'X-Scribe-Workspace-ID' => (string) $settings['workspace_id'],
+        'Connect-Protocol-Version' => '1',
+      ],
+      'json' => $payload,
+      'connect_timeout' => 10,
+      'timeout' => 100,
+      'read_timeout' => 10,
+      'allow_redirects' => FALSE,
+      'stream' => TRUE,
+    ]);
+    $body = $response->getBody();
+    $json = '';
+    $deadline = microtime(TRUE) + 100;
+    try {
+      while (!$body->eof() && strlen($json) <= 46000000) {
+        if (microtime(TRUE) >= $deadline || (($chunk = $body->read(65536)) === '' && !$body->eof())) {
+          throw new \RuntimeException('Scribe lookup timed out or stalled.');
+        }
+        $json .= $chunk;
+      }
+    }
+    finally {
+      $body->close();
+    }
+    if (strlen($json) > 46000000) {
+      throw new \RuntimeException('Scribe lookup response exceeds limit.');
+    }
+    $data = json_decode($json, TRUE, 64, JSON_THROW_ON_ERROR);
+    if (!is_array($data)) {
+      throw new \RuntimeException('Invalid Scribe lookup response.');
+    }
+    return $data;
+  }
+
+  /**
    * Pulls the current canonical revision for one mapped Scribe image.
    */
   public function pull(int $itemImageId): int {
