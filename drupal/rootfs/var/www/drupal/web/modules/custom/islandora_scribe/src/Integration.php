@@ -334,6 +334,7 @@ final class Integration {
     $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
       ->condition('node_id', $nodeId)->condition('term_id', $term->id())
       ->condition('workspace_id', $settings['workspace_id'])->execute()->fetchAssoc();
+    $source = NULL;
     if (!$mapping) {
       $sourceTerm = $this->termForUri('http://pcdm.org/use#ServiceFile');
       $source = $this->utils->getMediaWithTerm($node, $sourceTerm);
@@ -341,7 +342,7 @@ final class Integration {
         throw new \RuntimeException('No service file exists for this node.');
       }
       $uri = 'private://derivatives/hocr/' . $nodeId . '/' . $nodeId . '-scribe.hocr';
-      $mapping = $this->reserve($source, $uri, $nodeId, 'file', (int) $term->id());
+      $mapping = ['external_reference_id' => $source->uuid()];
     }
     if (empty($mapping['item_id']) || empty($mapping['item_image_id'])) {
       $matches = [];
@@ -370,6 +371,9 @@ final class Integration {
       $imageId = $images[0]['id'] ?? '';
       if (($item['id'] ?? '') !== $matches[0] || ($item['externalReferenceId'] ?? '') !== $mapping['external_reference_id'] || count($images) !== 1 || !preg_match('/^[1-9][0-9]*$/D', (string) $imageId) || (string) (int) $imageId !== (string) $imageId) {
         throw new \RuntimeException('The matching Scribe item must contain exactly one valid image.');
+      }
+      if ($source) {
+        $mapping = $this->reserve($source, $uri, $nodeId, 'file', (int) $term->id());
       }
       $this->correlate([
         'operationId' => $mapping['operation_id'],

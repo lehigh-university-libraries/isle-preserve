@@ -334,6 +334,23 @@ final class PublicationTest extends KernelTestBase {
   }
 
   /**
+   * A missing Scribe item does not leave a pending Drupal mapping.
+   */
+  public function testPullNodeMissingItemLeavesNoMapping(): void {
+    $database = $this->container->get('database');
+    $database->delete('islandora_scribe_mapping')->execute();
+    $this->http->append(new Response(200, [], json_encode(['items' => []])));
+    try {
+      $this->integration->pullNode(200);
+      self::fail('Expected missing item error.');
+    }
+    catch (\RuntimeException $e) {
+      self::assertStringContainsString('Expected exactly one Scribe item', $e->getMessage());
+    }
+    self::assertSame(0, (int) $database->select('islandora_scribe_mapping')->countQuery()->execute()->fetchField());
+  }
+
+  /**
    * Refuses to guess when multiple Scribe items match the source.
    */
   public function testPullNodeRejectsAmbiguousMatches(): void {
