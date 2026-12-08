@@ -102,32 +102,49 @@ class IslandoraEventsCron extends QueueWorkerBase implements ContainerFactoryPlu
     $entity_type = $data['entity_type'];
     $entity_id = $data['entity_id'];
 
-    $entity_storage = $this->entityTypeManager->getStorage($entity_type);
-    $entity = $entity_storage->load($entity_id);
-    if (!$entity) {
-      $this->logger->error('Entity of type @entity_type with ID @id not found.', [
-        '@entity_type' => $entity_type,
-        '@id' => $entity_id,
+    // Match the enqueue lock so a claimed PDF job cannot read stale hOCR
+    // while a media update is still committing.
+    $transaction = NULL;
+    if ($entity_type === 'node' && $action_id === 'paged_content_created_aggregated_pdf') {
+      $transaction = $this->db->startTransaction();
+      $this->db->select('node', 'n')->fields('n', ['nid'])->condition('nid', $entity_id)->forUpdate()->execute()->fetchField();
+    }
+    try {
+      $entity_storage = $this->entityTypeManager->getStorage($entity_type);
+      $entity = $entity_storage->load($entity_id);
+      if (!$entity) {
+        $this->logger->error('Entity of type @entity_type with ID @id not found.', [
+          '@entity_type' => $entity_type,
+          '@id' => $entity_id,
+        ]);
+        return;
+      }
+
+      $action_storage = $this->entityTypeManager->getStorage('action');
+      $action = $action_storage->load($action_id);
+      if (!$action) {
+        $this->logger->error('Unknown action: @action', ['@action' => $action_id]);
+        return;
+      }
+
+      $account = $this->entityTypeManager->getStorage('user')->load($entity->getOwnerId());
+      $userSession = new UserSession([
+        'uid'   => $account->id(),
+        'name'  => $account->getDisplayName(),
+        'roles' => $account->getRoles(),
       ]);
-      return;
+      $this->accountSwitcher->switchTo($userSession);
+      try {
+        $action->execute([$entity]);
+      }
+      finally {
+        $this->accountSwitcher->switchBack();
+      }
     }
-
-    $action_storage = $this->entityTypeManager->getStorage('action');
-    $action = $action_storage->load($action_id);
-    if (!$action) {
-      $this->logger->error('Unknown action: @action', ['@action' => $action_id]);
-      return;
+    catch (\Throwable $e) {
+      $transaction?->rollBack();
+      throw $e;
     }
-
-    $account = $this->entityTypeManager->getStorage('user')->load($entity->getOwnerId());
-    $userSession = new UserSession([
-      'uid'   => $account->id(),
-      'name'  => $account->getDisplayName(),
-      'roles' => $account->getRoles(),
-    ]);
-    $this->accountSwitcher->switchTo($userSession);
-    $action->execute([$entity]);
-    $this->accountSwitcher->switchBack();
   }
 
   /**
@@ -139,18 +156,34 @@ class IslandoraEventsCron extends QueueWorkerBase implements ContainerFactoryPlu
       'entity_type' => $entity_type,
       'entity_id' => $entity_id,
     ];
-    if ($unique) {
-      $eventExists = \Drupal::database()->query("SELECT item_id FROM {queue}
-        WHERE name = :name AND data = :data", [
-          ':data' => serialize($event),
-          ':name' => self::QUEUENAME,
-        ])->fetchField();
-      if ($eventExists) {
+    if (!$unique) {
+      \Drupal::queue(self::QUEUENAME)->createItem($event);
+      return;
+    }
+
+    // Hold the parent row lock through the surrounding media transaction so
+    // concurrent page updates cannot enqueue duplicate pending actions. A leased
+    // item needs a successor because it may have read older content already.
+    $database = \Drupal::database();
+    $transaction = $database->startTransaction();
+    try {
+      if ($entity_type === 'node' && !$database->select('node', 'n')->fields('n', ['nid'])->condition('nid', $entity_id)->forUpdate()->execute()->fetchField()) {
         return;
       }
+      $eventExists = $database->query("SELECT item_id FROM {queue}
+        WHERE name = :name AND data = :data AND expire <= :now", [
+          ':data' => serialize($event),
+          ':name' => self::QUEUENAME,
+          ':now' => \Drupal::time()->getCurrentTime(),
+        ])->fetchField();
+      if (!$eventExists && !\Drupal::queue(self::QUEUENAME)->createItem($event)) {
+        throw new \RuntimeException('Unable to queue the Islandora action.');
+      }
     }
-    $queue = \Drupal::queue(self::QUEUENAME);
-    $queue->createItem($event);
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
   }
 
 }

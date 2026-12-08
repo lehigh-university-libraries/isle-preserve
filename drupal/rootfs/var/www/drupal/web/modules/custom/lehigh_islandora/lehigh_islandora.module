@@ -19,6 +19,7 @@ use Drupal\Component\Serialization\Json;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\RequestException;
 use Drupal\lehigh_islandora\Event\MediaInsertEvent;
+use Drupal\lehigh_islandora\Plugin\QueueWorker\IslandoraEventsCron;
 use Drupal\Core\Session\UserSession;
 
 /**
@@ -338,6 +339,7 @@ function lehigh_islandora_media_update(EntityInterface $media) {
   lehigh_islandora_track_transcription_media($media);
   if ($media->getOriginal()) {
     lehigh_islandora_track_transcription_media($media->getOriginal());
+    lehigh_islandora_queue_hocr_pdf($media, $media->getOriginal());
   }
   if (isset($media->field_media_of) &&
     !$media->field_media_of->isEmpty() &&
@@ -394,29 +396,70 @@ function lehigh_islandora_track_transcription_media(EntityInterface $media) {
 }
 
 /**
- * Marks a node and its immediate parents for discovery reindexing.
+ * Queues a parent PDF when an hOCR media file is replaced.
  */
-function lehigh_islandora_track_hocr_nodes(EntityInterface $node) {
-  $index = \Drupal::entityTypeManager()->getStorage('search_api_index')->load('default_solr_index');
-  if (!$index || !$index->status() || !$index->hasValidTracker()) {
+function lehigh_islandora_queue_hocr_pdf(EntityInterface $media, EntityInterface $original) {
+  if (!$media->hasField('field_media_use') || !$media->hasField('field_media_of')) {
     return;
   }
-  $datasource = $index->getDatasource('entity:node');
+  $hocr = FALSE;
+  foreach ($media->get('field_media_use')->referencedEntities() as $term) {
+    if ($term->hasField('field_external_uri') && $term->get('field_external_uri')->uri === 'https://discoverygarden.ca/use#hocr') {
+      $hocr = TRUE;
+      break;
+    }
+  }
+  if (!$hocr) {
+    return;
+  }
+  $source = \Drupal::service('islandora.media_source_service');
+  $file = $source->getSourceFile($media);
+  $previous = $source->getSourceFile($original);
+  if (!$file || ($previous && $file->id() == $previous->id())) {
+    return;
+  }
+  foreach ($media->get('field_media_of')->referencedEntities() as $node) {
+    if (!$node->hasField('field_model') || !$node->hasField('field_member_of')) {
+      continue;
+    }
+    foreach ($node->get('field_model')->referencedEntities() as $model) {
+      if ($model->hasField('field_external_uri') && $model->get('field_external_uri')->uri === 'http://id.loc.gov/ontologies/bibframe/part') {
+        foreach ($node->get('field_member_of')->referencedEntities() as $parent) {
+          IslandoraEventsCron::insertItem('node', $parent->id(), 'paged_content_created_aggregated_pdf', TRUE);
+        }
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Marks a node and its immediate parents for search reindexing.
+ */
+function lehigh_islandora_track_hocr_nodes(EntityInterface $node) {
   $nodes = [$node];
   if ($node->hasField('field_member_of')) {
     $nodes = array_merge($nodes, $node->get('field_member_of')->referencedEntities());
   }
-  $ids = [];
-  foreach ($nodes as $indexed_node) {
-    foreach ($indexed_node->getTranslationLanguages() as $language) {
-      $id = $datasource->getItemId($indexed_node->getTranslation($language->getId())->getTypedData());
-      if ($id !== NULL) {
-        $ids[$id] = $id;
+  $storage = \Drupal::entityTypeManager()->getStorage('search_api_index');
+  foreach (['default_solr_index', 'hocr'] as $index_id) {
+    $index = $storage->load($index_id);
+    if (!$index || !$index->status() || !$index->hasValidTracker() || !$index->isValidDatasource('entity:node')) {
+      continue;
+    }
+    $datasource = $index->getDatasource('entity:node');
+    $ids = [];
+    foreach ($nodes as $indexed_node) {
+      foreach ($indexed_node->getTranslationLanguages() as $language) {
+        $id = $datasource->getItemId($indexed_node->getTranslation($language->getId())->getTypedData());
+        if ($id !== NULL) {
+          $ids[$id] = $id;
+        }
       }
     }
-  }
-  if ($ids) {
-    $index->trackItemsUpdated('entity:node', array_values($ids));
+    if ($ids) {
+      $index->trackItemsUpdated('entity:node', array_values($ids));
+    }
   }
 }
 

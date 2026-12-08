@@ -56,6 +56,7 @@ jobs:
           DRUPAL_ROOT: ${{ github.workspace }}/codebase/web
         run: |
           codebase/vendor/bin/phpunit -c drupal/rootfs/var/www/drupal/web/modules/custom/islandora_scribe/phpunit.xml.dist
+          codebase/vendor/bin/phpunit -c drupal/rootfs/var/www/drupal/web/modules/custom/islandora_scribe/phpunit.xml.dist drupal/rootfs/var/www/drupal/web/modules/custom/lehigh_islandora/tests/src/Kernel/HocrUpdateTest.php
 
   build-push:
     needs:
