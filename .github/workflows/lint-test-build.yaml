@@ -57,6 +57,7 @@ jobs:
         run: |
           codebase/vendor/bin/phpunit -c drupal/rootfs/var/www/drupal/web/modules/custom/islandora_scribe/phpunit.xml.dist
           codebase/vendor/bin/phpunit -c drupal/rootfs/var/www/drupal/web/modules/custom/islandora_scribe/phpunit.xml.dist drupal/rootfs/var/www/drupal/web/modules/custom/lehigh_islandora/tests/src/Kernel/HocrUpdateTest.php
+          codebase/vendor/bin/phpunit -c drupal/rootfs/var/www/drupal/web/modules/custom/islandora_scribe/phpunit.xml.dist drupal/rootfs/var/www/drupal/web/modules/custom/lehigh_islandora/tests/src/Unit/JournalBrowserRedirectTest.php
 
   build-push:
     needs:

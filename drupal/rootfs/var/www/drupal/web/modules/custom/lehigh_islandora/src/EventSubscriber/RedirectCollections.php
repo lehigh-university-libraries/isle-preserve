@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\lehigh_islandora\EventSubscriber;
 
 use Drupal\Core\Url;
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\node\Entity\Node;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -15,6 +16,11 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * Redirect collections to their View.
  */
 final class RedirectCollections implements EventSubscriberInterface {
+
+  /**
+   * Constructs the redirect subscriber.
+   */
+  public function __construct(private ConfigFactoryInterface $configFactory) {}
 
   /**
    * Redirect collections to their View.
@@ -70,8 +76,9 @@ final class RedirectCollections implements EventSubscriberInterface {
    * Redirects enabled collections and their descendants to the Pfaffs browser.
    */
   private function redirectToBrowser(RequestEvent $event, Node $node): void {
-    // Rollout is blocked until 2027. Remove this return only after go-live approval.
-    return;
+    if (!$this->configFactory->get('lehigh_islandora.journal_browser')->get('redirect_nodes')) {
+      return;
+    }
 
     $request = $event->getRequest();
     $repository = \Drupal::service('lehigh_islandora.journal_browser.repository');

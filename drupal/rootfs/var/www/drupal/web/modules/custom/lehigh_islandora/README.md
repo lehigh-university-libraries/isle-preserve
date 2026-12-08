@@ -102,10 +102,17 @@ For source-browser data preparation and imports, see [the migration README](../.
 
 ## Collection links and existing article zoom links
 
-Pfaffs node redirects are currently disabled by an early return in
-`RedirectCollections::redirectToBrowser()`. Remove that return only after go-live
-approval (rollout is blocked until 2027). Existing collection browse redirects
-remain active; `/pfaffs` remains directly accessible.
+Pfaffs node redirects are off by default. Enable or disable them with:
+
+```sh
+drush config:set lehigh_islandora.journal_browser redirect_nodes 1 -y
+drush config:set lehigh_islandora.journal_browser redirect_nodes 0 -y
+```
+
+Export the enabled value or use a settings.php configuration override to keep it
+enabled across configuration imports.
+
+Existing collection browse redirects remain active; `/pfaffs` remains directly accessible.
 
 Once enabled, canonical node GET requests for collections with the **Journal Browser** display
 hint, and their issue/page descendants, redirect to `/pfaffs` with the source,

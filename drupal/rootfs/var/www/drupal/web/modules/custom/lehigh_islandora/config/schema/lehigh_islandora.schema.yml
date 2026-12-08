@@ -162,3 +162,6 @@ lehigh_islandora.journal_browser:
     default_tab:
       type: string
       label: 'Default item view'
+    redirect_nodes:
+      type: boolean
+      label: 'Redirect journal browser nodes'
