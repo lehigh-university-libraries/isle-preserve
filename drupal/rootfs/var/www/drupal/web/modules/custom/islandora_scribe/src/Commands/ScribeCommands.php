@@ -28,9 +28,10 @@ final class ScribeCommands extends DrushCommands {
   }
 
   /**
-   * Import current Scribe revisions for a node or all matching nodes.
+   * Import Scribe revisions for nodes not yet pulled.
    *
-   * This explicitly imports the current revision, including unpublished edits.
+   * Imports the current revision, including unpublished edits. Use --refresh
+   * to check previously imported nodes for newer revisions.
    *
    * @param int $node_id
    *   Drupal node ID. Omit to discover and pull matching nodes.
@@ -41,15 +42,22 @@ final class ScribeCommands extends DrushCommands {
    *
    * @option uid Drupal user ID with permission to create file media.
    * @option image Scribe item image ID when the matching item has multiple images.
+   * @option refresh Also check previously imported nodes for newer revisions.
    *
    * @usage islandora-scribe:pull 453354 --uid=1
    *   Import the current Scribe revision as Drupal user 1.
    * @usage islandora-scribe:pull --uid=1
-   *   Discover and import all matching nodes.
+   *   Discover and import nodes not yet pulled.
+   * @usage islandora-scribe:pull 453354 --uid=1 --refresh
+   *   Check previously imported nodes for newer revisions.
    */
-  public function pull(?int $node_id = NULL, array $options = ['uid' => self::REQ, 'image' => self::REQ]): void {
+  public function pull(
+    ?int $node_id = NULL,
+    array $options = ['uid' => self::REQ, 'image' => self::REQ, 'refresh' => FALSE],
+  ): void {
     $uid = $options['uid'];
     $image = $options['image'];
+    $refresh = $options['refresh'] ?? FALSE;
     foreach (['uid' => $uid, 'image' => $image] as $name => $value) {
       if ($value !== NULL && (!is_scalar($value) || !preg_match('/^[1-9][0-9]*$/D', (string) $value) || (string) (int) $value !== (string) $value)) {
         throw new \InvalidArgumentException("--$name must be a positive integer.");
@@ -86,6 +94,11 @@ final class ScribeCommands extends DrushCommands {
       foreach ($targets as $target) {
         $id = $target['node_id'];
         try {
+          $imageId = $image !== NULL ? (int) $image : ($target['image_id'] ?? NULL);
+          if (!$refresh && $this->integration->hasPulledRevision((int) $id, $imageId)) {
+            $this->logger()->notice("Drupal node $id already imported; skipping (use --refresh to check for updates).");
+            continue;
+          }
           $revision = $image === NULL ? $this->integration->pullTarget($target) : $this->integration->pullNode($id, (int) $image);
           $this->logger()->success("Drupal node $id imported through revision $revision.");
         }

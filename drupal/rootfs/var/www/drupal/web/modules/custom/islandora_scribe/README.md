@@ -197,7 +197,9 @@ the webhook returns an error so Scribe can retry delivery.
 
 To pull a node without waiting for an event or cron, run
 `drush islandora-scribe:pull 453354 --uid=1` with the Drupal node ID and an active Drupal user allowed to create file media. This imports the
-current canonical revision, including unpublished edits. The command can recover
+current canonical revision, including unpublished edits. By default, previously
+imported nodes are skipped without checking Scribe. Add `--refresh` to check them
+and import newer revisions; matching revisions do not rewrite the file. The command can recover
 an incomplete or missing mapping by finding exactly one single-image Scribe item
 with the source media UUID. If that item has multiple images, pass `--image=SCRIBE_IMAGE_ID`.
 When the node is paged content, the command finds its child pages and imports

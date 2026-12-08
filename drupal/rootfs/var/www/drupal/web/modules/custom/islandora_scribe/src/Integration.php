@@ -262,7 +262,7 @@ final class Integration {
   /**
    * Serialize initial delivery with later publication writes.
    */
-  public function initialDerivative(string $operation, $node, $mediaType, $term, $stream, string $uri): void {
+  public function initialDerivative(string $operation, $node, $mediaType, $term, $stream, string $uri, int $revision = 0): void {
     $key = 'islandora_scribe:' . $operation;
     if (!$this->lock->acquire($key, 180)) {
       throw new \RuntimeException('Derivative busy.');
@@ -283,6 +283,7 @@ final class Integration {
         'derivative_media_id' => (int) $media->id(),
         'derivative_file_id' => (int) $file->id(),
         'ingest_complete' => 1,
+        'last_revision' => $revision,
       ])->condition('operation_id', $operation)->execute();
     }
     catch (\Throwable $e) {
@@ -370,6 +371,26 @@ final class Integration {
     if ($queueId > 0) {
       $this->queues->get('islandora_scribe_publication', TRUE)->deleteItem((object) ['item_id' => $queueId]);
     }
+  }
+
+  /**
+   * Checks whether a node already has a successfully imported revision.
+   */
+  public function hasPulledRevision(int $nodeId, ?int $imageId = NULL): bool {
+    $term = $this->termForUri('https://discoverygarden.ca/use#hocr');
+    $query = $this->database->select('islandora_scribe_mapping', 'm')
+      ->fields('m', ['node_id'])
+      ->condition('workspace_id', $this->settings->get()['workspace_id'])
+      ->condition('node_id', $nodeId)
+      ->condition('term_id', $term->id())
+      ->condition('ingest_complete', 1)
+      ->condition('derivative_media_id', 0, '>')
+      ->condition('derivative_file_id', 0, '>')
+      ->condition('last_revision', 0, '>');
+    if ($imageId !== NULL) {
+      $query->condition('item_image_id', $imageId);
+    }
+    return (bool) $query->range(0, 1)->execute()->fetchField();
   }
 
   /**
@@ -665,7 +686,7 @@ final class Integration {
       fwrite($stream, $bytes);
       rewind($stream);
       try {
-        $this->initialDerivative($mapping['operation_id'], $node, $mediaType, $term, $stream, $mapping['file_uri']);
+        $this->initialDerivative($mapping['operation_id'], $node, $mediaType, $term, $stream, $mapping['file_uri'], (int) $revision);
       }
       finally {
         fclose($stream);

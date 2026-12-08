@@ -280,6 +280,19 @@ final class PublicationTest extends KernelTestBase {
   }
 
   /**
+   * Pulling an already imported revision does not export or rewrite its file.
+   */
+  public function testPullUnchangedRevisionDoesNotWrite(): void {
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields(['last_revision' => 4])
+      ->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    self::assertSame(4, $this->integration->pull(7));
+    self::assertSame(0, $this->writes);
+    self::assertSame(0, $this->mediaSaves);
+    self::assertCount(1, $this->requests);
+  }
+
+  /**
    * Throttled annotation and export requests retry before the pull succeeds.
    */
   public function testPullRetriesRateLimitedRequests(): void {
@@ -377,6 +390,41 @@ final class PublicationTest extends KernelTestBase {
     $command->setLogger($this->createMock(DrushLoggerManager::class));
     $this->expectExceptionMessage('2 of 2 pages or nodes could not be imported.');
     $command->pull(NULL, ['uid' => NULL, 'image' => NULL]);
+  }
+
+  /**
+   * Drush skips imported nodes by default and refreshes them when requested.
+   */
+  public function testDrushSkipsImportedNodesUnlessRefreshed(): void {
+    require_once dirname(__DIR__, 3) . '/src/Commands/ScribeCommands.php';
+    $this->container->get('database')->update('islandora_scribe_mapping')->fields([
+      'node_id' => 200,
+      'term_id' => 5,
+      'last_revision' => 4,
+    ])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $entities = $this->createMock(EntityTypeManagerInterface::class);
+    $switcher = $this->createMock(AccountSwitcherInterface::class);
+    $command = new ScribeCommands($this->integration, $entities, $switcher);
+    $command->setLogger($this->createMock(DrushLoggerManager::class));
+    $command->pull(200, ['uid' => NULL, 'image' => NULL]);
+    self::assertCount(0, $this->requests);
+    self::assertSame(0, $this->writes);
+
+    $this->http->append(new Response(200, [], '{"items":[]}'));
+    $command->pull(NULL, ['uid' => NULL, 'image' => NULL]);
+    self::assertCount(1, $this->requests);
+    self::assertSame(0, $this->writes);
+
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $command->pull(200, ['uid' => NULL, 'image' => NULL, 'refresh' => TRUE]);
+    self::assertCount(2, $this->requests);
+    self::assertSame(0, $this->writes);
+
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '5'])));
+    $this->export(5);
+    $command->pull(200, ['uid' => NULL, 'image' => NULL, 'refresh' => TRUE]);
+    self::assertSame(1, $this->writes);
+    self::assertSame(5, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
   }
 
   /**
@@ -480,7 +528,6 @@ final class PublicationTest extends KernelTestBase {
     $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
     $this->export(4);
     $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
-    $this->export(4);
     self::assertSame(4, $this->integration->pullNode(200, 7));
     self::assertSame(7, (int) $this->integration->mapping($this->mapping['operation_id'])['item_image_id']);
   }
@@ -514,13 +561,15 @@ final class PublicationTest extends KernelTestBase {
     $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
     $this->export(4);
     $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
-    $this->export(4);
     self::assertSame(4, $this->integration->pullNode(200));
     $mapping = $this->integration->mapping($this->mapping['operation_id']);
     self::assertSame('item-1', $mapping['item_id']);
     self::assertSame(7, (int) $mapping['item_image_id']);
     self::assertSame(1, (int) $mapping['ingest_complete']);
     self::assertSame(4, (int) $mapping['last_revision']);
+    self::assertSame(1, $this->writes);
+    self::assertSame(1, $this->mediaSaves);
+    self::assertCount(5, $this->requests);
   }
 
   /**
@@ -544,7 +593,6 @@ final class PublicationTest extends KernelTestBase {
     $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
     $this->export(4);
     $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
-    $this->export(4);
     self::assertSame(4, $this->integration->pullNode(200));
     $mapping = $this->container->get('database')->select('islandora_scribe_mapping', 'm')->fields('m')->execute()->fetchAssoc();
     self::assertSame(200, (int) $mapping['node_id']);
