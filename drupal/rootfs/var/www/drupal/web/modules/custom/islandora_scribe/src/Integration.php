@@ -17,6 +17,8 @@ use Drupal\Core\Queue\QueueFactory;
 use Drupal\islandora\MediaSource\MediaSourceService;
 use Drupal\media\MediaInterface;
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\RequestException;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -673,11 +675,46 @@ final class Integration {
   }
 
   /**
+   * Retries rate-limited Scribe reads, respecting a bounded Retry-After.
+   */
+  private function requestWithRateLimitRetry(string $url, array $options): ResponseInterface {
+    for ($attempt = 0;; $attempt++) {
+      try {
+        return $this->http->request('POST', $url, $options);
+      }
+      catch (RequestException $e) {
+        $response = $e->getResponse();
+        if (!$response || $response->getStatusCode() !== 429 || $attempt >= 3) {
+          throw $e;
+        }
+        $retryAfter = trim($response->getHeaderLine('Retry-After'));
+        if (ctype_digit($retryAfter)) {
+          $delay = (float) $retryAfter;
+        }
+        elseif ($retryAfter !== '' && ($retryAt = strtotime($retryAfter)) !== FALSE) {
+          $delay = max(0, $retryAt - time());
+        }
+        else {
+          $delay = 1;
+        }
+        // Do not retry early when a server asks for a longer delay.
+        if ($delay > 30) {
+          throw $e;
+        }
+        $response->getBody()->close();
+        if ($delay > 0) {
+          sleep((int) $delay);
+        }
+      }
+    }
+  }
+
+  /**
    * Makes a bounded authenticated Scribe lookup.
    */
   private function itemRequest(string $method, array $payload, string $service = 'ItemService'): array {
     $settings = $this->settings->get();
-    $response = $this->http->request('POST', $settings['base_url'] . '/scribe.v1.' . $service . '/' . $method, [
+    $response = $this->requestWithRateLimitRetry($settings['base_url'] . '/scribe.v1.' . $service . '/' . $method, [
       'headers' => [
         'X-Scribe-API-Key' => $settings['api_key'],
         'X-Scribe-Workspace-ID' => (string) $settings['workspace_id'],
@@ -727,7 +764,7 @@ final class Integration {
     if (!$mapping || !$mapping['item_id'] || !$mapping['ingest_complete']) {
       throw new \RuntimeException('No completed Scribe mapping exists for this image.');
     }
-    $response = $this->http->request('POST', $settings['base_url'] . '/scribe.v1.AnnotationService/GetAnnotationPage', [
+    $response = $this->requestWithRateLimitRetry($settings['base_url'] . '/scribe.v1.AnnotationService/GetAnnotationPage', [
       'headers' => [
         'X-Scribe-API-Key' => $settings['api_key'],
         'X-Scribe-Workspace-ID' => (string) $settings['workspace_id'],
@@ -1132,8 +1169,7 @@ final class Integration {
    */
   private function export(array $mapping, int $revision): string {
     $settings = $this->settings->get();
-    $deadline = microtime(TRUE) + 100;
-    $response = $this->http->request('POST', $settings['base_url'] . '/scribe.v1.AnnotationService/ExportAnnotationPage', [
+    $response = $this->requestWithRateLimitRetry($settings['base_url'] . '/scribe.v1.AnnotationService/ExportAnnotationPage', [
       'headers' => [
         'X-Scribe-API-Key' => $settings['api_key'],
         'X-Scribe-Workspace-ID' => (string) $settings['workspace_id'],
@@ -1153,6 +1189,7 @@ final class Integration {
     if ($response->getStatusCode() !== 200) {
       throw new \RuntimeException('Export failed.');
     }
+    $deadline = microtime(TRUE) + 100;
     $body = $response->getBody();
     $json = '';
     while (!$body->eof() && strlen($json) <= 46000000) {

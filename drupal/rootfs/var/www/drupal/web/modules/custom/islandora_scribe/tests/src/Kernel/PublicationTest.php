@@ -28,6 +28,7 @@ use Drupal\islandora_scribe\RuntimeSettings;
 use Drupal\islandora_scribe\SignedEvent;
 use Drupal\media\MediaInterface;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
@@ -276,6 +277,69 @@ final class PublicationTest extends KernelTestBase {
     self::assertSame(4, $this->integration->pull(7));
     self::assertSame(4, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
     self::assertSame(0, (int) $this->container->get('queue')->get('islandora_scribe_publication', TRUE)->numberOfItems());
+  }
+
+  /**
+   * Throttled annotation and export requests retry before the pull succeeds.
+   */
+  public function testPullRetriesRateLimitedRequests(): void {
+    $this->http->append(new Response(429, ['Retry-After' => '0']));
+    $this->http->append(new Response(200, [], json_encode(['itemImageId' => '7', 'revision' => '4'])));
+    $this->http->append(new Response(429, ['Retry-After' => '0']));
+    $this->export(4);
+    self::assertSame(4, $this->integration->pull(7));
+    self::assertSame(4, (int) $this->integration->mapping($this->mapping['operation_id'])['last_revision']);
+    self::assertCount(4, $this->requests);
+  }
+
+  /**
+   * Mapping lookups retry throttling and stop after the bounded attempts.
+   */
+  public function testLookupRateLimitAndPermanentErrors(): void {
+    $method = new \ReflectionMethod(Integration::class, 'itemRequest');
+    $this->http->append(new Response(429, ['Retry-After' => '0']));
+    $this->http->append(new Response(200, [], '{"items":[]}'));
+    self::assertSame(['items' => []], $method->invoke($this->integration, 'ListItems', []));
+    self::assertCount(2, $this->requests);
+
+    $this->http->append(new Response(429, ['Retry-After' => '1']));
+    $this->http->append(new Response(200, [], '{"items":[]}'));
+    $start = microtime(TRUE);
+    self::assertSame(['items' => []], $method->invoke($this->integration, 'ListItems', []));
+    self::assertGreaterThanOrEqual(0.9, microtime(TRUE) - $start);
+    self::assertCount(4, $this->requests);
+
+    for ($i = 0; $i < 4; $i++) {
+      $this->http->append(new Response(429, ['Retry-After' => '0']));
+    }
+    try {
+      $method->invoke($this->integration, 'ListItems', []);
+      self::fail('Expected a rate-limit error after four attempts.');
+    }
+    catch (RequestException $e) {
+      self::assertSame(429, $e->getResponse()->getStatusCode());
+    }
+    self::assertCount(8, $this->requests);
+
+    $this->http->append(new Response(401));
+    try {
+      $method->invoke($this->integration, 'ListItems', []);
+      self::fail('Expected an authentication error.');
+    }
+    catch (RequestException $e) {
+      self::assertSame(401, $e->getResponse()->getStatusCode());
+    }
+    self::assertCount(9, $this->requests);
+
+    $this->http->append(new Response(429, ['Retry-After' => '31']));
+    try {
+      $method->invoke($this->integration, 'ListItems', []);
+      self::fail('Expected a rate-limit error for a long Retry-After.');
+    }
+    catch (RequestException $e) {
+      self::assertSame(429, $e->getResponse()->getStatusCode());
+    }
+    self::assertCount(10, $this->requests);
   }
 
   /**
