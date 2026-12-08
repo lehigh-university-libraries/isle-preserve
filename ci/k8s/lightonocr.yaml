@@ -25,38 +25,48 @@ spec:
       labels:
         app: islandora-lightonocr
     spec:
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        - name: model-download
+          image: docker.io/curlimages/curl@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              base=https://huggingface.co/prithivMLmods/LightOnOCR-3-4B-GGUF/resolve/8a5f9c3f8687860e052bf30efa043e33ea1ebcb7
+              curl --fail --location --retry 3 "$base/LightOnOCR-3-4B.Q4_K_M.gguf" -o /models/model.gguf
+              curl --fail --location --retry 3 "$base/LightOnOCR-3-4B.mmproj-bf16.gguf" -o /models/mmproj.gguf
+              echo '65a9f78fd67102aeffa98790b3e3eeb33855ded764f94d1cdb42fd0532dda497  /models/model.gguf' | sha256sum -c -
+              echo '4c4f14c8bda8cd67cf4822f99c7c57b6353fd4907cba38d5535987d0db06dd8e  /models/mmproj.gguf' | sha256sum -c -
+          volumeMounts:
+            - name: models
+              mountPath: /models
       containers:
         - name: lightonocr
-          image: docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40
+          image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:6bbf1bd33f7f5e12bbeb6d6f08c1df30367bb03727521bc222e286ee083eb5e3
           args:
-            - lightonai/LightOnOCR-3-4B
-            - --revision
-            - b71010f095dc3735de7ee6b9969bff8f8f50b39a
-            - --served-model-name
+            - --model
+            - /models/model.gguf
+            - --mmproj
+            - /models/mmproj.gguf
+            - --alias
             - lightonocr3-4b-bf16
             - --host
             - 0.0.0.0
             - --port
             - "8080"
-            - --dtype
-            - float16
-            - --max-model-len
-            - "18000"
-            - --max-num-seqs
+            - --ctx-size
+            - "16384"
+            - --parallel
             - "1"
-            - --mm-processor-cache-gb
-            - "0"
-            - --no-enable-prefix-caching
-            - --limit-mm-per-prompt
-            - '{"image":1}'
-            - --mm-processor-kwargs
-            - '{"size":{"longest_edge":8388608,"shortest_edge":65536}}'
-            - --default-chat-template-kwargs
+            - --gpu-layers
+            - auto
+            - --chat-template-kwargs
             - '{"enable_thinking":false}'
-            - --trust-remote-code
-          env:
-            - name: HF_HUB_DISABLE_XET
-              value: "1"
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
           ports:
             - containerPort: 8080
           resources:
@@ -77,6 +87,9 @@ spec:
               path: /health
               port: 8080
             periodSeconds: 10
+      volumes:
+        - name: models
+          emptyDir: {}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
