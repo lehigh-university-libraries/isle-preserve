@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: islandora-lightonocr
+spec:
+  selector:
+    app: islandora-lightonocr
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: islandora-lightonocr
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: islandora-lightonocr
+  template:
+    metadata:
+      labels:
+        app: islandora-lightonocr
+    spec:
+      containers:
+        - name: lightonocr
+          image: docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40
+          args:
+            - lightonai/LightOnOCR-3-4B
+            - --revision
+            - b71010f095dc3735de7ee6b9969bff8f8f50b39a
+            - --served-model-name
+            - lightonocr3-4b-bf16
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --dtype
+            - float16
+            - --max-model-len
+            - "18000"
+            - --max-num-seqs
+            - "1"
+            - --mm-processor-cache-gb
+            - "0"
+            - --no-enable-prefix-caching
+            - --limit-mm-per-prompt
+            - '{"image":1}'
+            - --mm-processor-kwargs
+            - '{"size":{"longest_edge":8388608,"shortest_edge":65536}}'
+            - --default-chat-template-kwargs
+            - '{"enable_thinking":false}'
+            - --trust-remote-code
+          env:
+            - name: HF_HUB_DISABLE_XET
+              value: "1"
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: "2"
+              memory: 16Gi
+            limits:
+              memory: 32Gi
+              nvidia.com/gpu: 1
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: islandora-lightonocr
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /v1/chat/completions
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 70m
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - isle-microservices.cc.lehigh.edu
+      secretName: cc-tls
+  rules:
+    - host: isle-microservices.cc.lehigh.edu
+      http:
+        paths:
+          - path: /lighton/v1/chat/completions
+            pathType: Exact
+            backend:
+              service:
+                name: islandora-lightonocr
+                port:
+                  number: 8080
