@@ -53,6 +53,19 @@ function islandora_scribe_schema() {
         ],
       ],
     ],
+    'islandora_scribe_reprocess' => [
+      'description' => 'Retry-safe reprocessing for an existing Scribe mapping.',
+      'fields' => [
+        'mapping_operation_id' => $text,
+        'operation_id' => $text,
+        'context_id' => $id,
+        'resolved_context_id' => $id,
+        'expected_revision' => $id,
+        'complete' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      ],
+      'primary key' => ['mapping_operation_id'],
+      'unique keys' => ['operation' => ['operation_id']],
+    ],
     'islandora_scribe_book' => [
       'description' => 'The active Scribe item and operation for each book.',
       'fields' => [
@@ -240,4 +253,41 @@ function islandora_scribe_update_10006(): void {
   }
   $schema->changeField('islandora_scribe_book', 'source_signature', 'source_signature', islandora_scribe_schema()['islandora_scribe_book']['fields']['source_signature']);
   \Drupal::queue('islandora_scribe_book')->deleteQueue();
+}
+
+/**
+ * Add retry-safe reservations for existing single-image mappings.
+ */
+function islandora_scribe_update_10007(): void {
+  _islandora_scribe_ensure_schema();
+}
+
+/**
+ * Replace model-specific actions with automatic single-page and book actions.
+ */
+function islandora_scribe_update_10008(): void {
+  $actions = \Drupal::entityTypeManager()->getStorage('action');
+  foreach ([
+    'generate_scribe_hocr_letters_gemini_pro',
+    'generate_scribe_hocr_letters_glm_ocr',
+    'generate_scribe_hocr_letters_kraken_mccatmus',
+    'generate_scribe_hocr_medieval_manuscripts_gemini_pro',
+    'generate_scribe_hocr_medieval_manuscripts_glm_ocr',
+    'generate_scribe_hocr_medieval_manuscripts_kraken_catmus',
+    'generate_scribe_hocr_newspapers_gemini_pro',
+    'generate_scribe_hocr_newspapers_glm_ocr',
+    'transcribe_scribe_paged_letters_gemini_pro',
+    'transcribe_scribe_paged_letters_kraken_mccatmus',
+    'transcribe_scribe_paged_medieval_manuscripts_gemini_pro',
+    'transcribe_scribe_paged_medieval_manuscripts_kraken_catmus',
+  ] as $id) {
+    $actions->load($id)?->delete();
+  }
+  $defaults = new FileStorage(__DIR__ . '/config/install');
+  $sync = \Drupal::service('config.storage.sync');
+  foreach (['generate_hocr_from_an_image_scribe', 'transcribe_scribe_paged_content'] as $id) {
+    if (!$actions->load($id) && !$sync->exists('system.action.' . $id)) {
+      $actions->create($defaults->read('system.action.' . $id))->save();
+    }
+  }
 }

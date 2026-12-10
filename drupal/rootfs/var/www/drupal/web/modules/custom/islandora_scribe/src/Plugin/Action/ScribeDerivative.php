@@ -99,7 +99,8 @@ final class ScribeDerivative extends HocrDerivative {
     unset($data['context_id']);
     $source = $this->utils->getMediaWithTerm($entity, $this->utils->getTermForUri($this->configuration['source_term_uri']));
     $term = $this->utils->getTermForUri($this->configuration['derivative_term_uri']);
-    $mapping = $this->integration->reserve($source, $data['file_upload_uri'], (int) $entity->id(), $this->configuration['destination_media_type'], (int) $term->id(), $context);
+    $mapping = $this->integration->reserveSingle($source, $data['file_upload_uri'], (int) $entity->id(), $this->configuration['destination_media_type'], (int) $term->id(), $context);
+    $data['file_upload_uri'] = $mapping['file_uri'];
     $data['destination_uri'] = Url::fromRoute('islandora_scribe.derivative', [
       'operation' => $mapping['operation_id'],
       'node' => $entity->id(),
@@ -107,15 +108,14 @@ final class ScribeDerivative extends HocrDerivative {
       'taxonomy_term' => $term->id(),
     ])->setAbsolute()->toString();
     // Strict hexadecimal operation IDs and UUIDs are safe command arguments.
-    if (!preg_match('/^[a-f0-9-]{36}$/D', $source->uuid())) {
+    $reference = $mapping['external_reference_id'];
+    if (!preg_match('/^[a-f0-9-]{36}$/D', $reference)) {
       throw new \RuntimeException('Invalid source UUID.');
     }
     // Base64 keeps spaces, quotes, and shell syntax in titles out of arguments.
-    $metadata = base64_encode(json_encode([
-      'external_identifier' => (string) $entity->id(),
-      'title' => (string) $entity->label(),
-    ], JSON_THROW_ON_ERROR));
-    $data['args'] = $mapping['operation_id'] . ' ' . $source->uuid() . ' ' . $mapping['context_id'] . ' ' . (int) $entity->id() . ' ' . $metadata;
+    $metadata = base64_encode(json_encode($this->integration->catalogMetadata($entity), JSON_THROW_ON_ERROR));
+    $contextArgument = ($mapping['reprocess'] ? 'r' : '') . $mapping['context_id'];
+    $data['args'] = $mapping['operation_id'] . ' ' . $reference . ' ' . $contextArgument . ' ' . (int) $entity->id() . ' ' . $metadata . ($mapping['reprocess'] ? ' reprocess' : '');
     return $data;
   }
 

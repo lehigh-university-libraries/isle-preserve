@@ -13,7 +13,7 @@ islandora_scribe.pull:
     _form: '\Drupal\islandora_scribe\Form\PullForm'
     _title: 'Pull transcription from Scribe'
   requirements:
-    _entity_access: 'node.update'
+    _custom_access: '\Drupal\islandora_scribe\Controller\EditorController::access'
   options:
     parameters:
       node:

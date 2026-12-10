@@ -35,7 +35,7 @@ configuration sync or editor links. Drupal does not require JWT issuance or
 renewal to authenticate to Scribe.
 
 Use a **write** key for Scyllaridae ingestion, granting `items:create`,
-`items:write`, `transcription:read`, and `annotations:read`. Keep webhook
+`items:read`, `items:write`, `transcription:read`, and `annotations:read`. Keep webhook
 subscription administration in a separate workspace-admin identity.
 
 Every editor needs an Islandora account with update access to the derivative
@@ -66,8 +66,14 @@ The Drupal action supplies a persisted operation ID and source media UUID.
 The command reuses that operation as `StartUploadBatch.batchId`, supplies
 `externalReferenceId`, and signs a callback carrying the returned item/image
 IDs before returning hOCR. Retries must preserve the command arguments and
-source bytes. An in-place source-file change requires a new operation after the previous
-ingest completes; a digest conflict must be investigated, not bypassed.
+source bytes. A changed source file is rejected when an existing mapping is
+reprocessed; investigate the replacement rather than creating another item.
+
+Deploy the updated single-image worker before updating the Drupal module, then
+run database updates through `islandora_scribe_update_10007`. Existing items
+retain their mapping. A changed context reprocesses the same Scribe image with
+a saved revision fence; the current context is a no-op. An older worker rejects
+the reprocessing command rather than creating a duplicate item.
 
 Alpaca already supports the following route in
 `isle-preserve/conf/alpaca/alpaca.properties.tmpl`:
@@ -119,52 +125,17 @@ remain queued. The lock lease is 180 seconds and export timeout is 100 seconds;
 file storage must complete within the remaining lease. Event records are kept
 for durable deduplication; plan database capacity for publication volume.
 
-## Select processing contexts per action
+## Select processing contexts
 
-Create a processing context in Scribe with the registered segmentor and
-transcription model you want (for example, your installed Kraken/CATMuS
-combination for medieval records). Record its numeric context ID.
+The bundled image and paged-content transcription actions use context `0`,
+which asks Scribe to classify each page and select its context. Catalog genre,
+model, resource type and language are included when available. Configure the
+Gemini workspace credential and Scribe's transcription providers first.
 
-At `/admin/config/system/actions`, create an action of type **Generate hOCR
-using Scribe**, give it a descriptive label such as **Scribe — medieval CATMuS**,
-and set **Scribe processing context ID** to that ID. Create another action for
-each context you want to use. The action's exportable configuration includes:
-
-```yaml
-context_id: 55 # Example only: replace with your actual Scribe context ID.
-```
-
-`0` uses Scribe's automatic context selection. Positive IDs explicitly select
-an existing Scribe context; segmentors, models and credentials remain configured
-in Scribe. No additional integration-key scope is needed to submit the ID.
-
-Six named actions ship with the context IDs provided for this workspace:
-
-| Action | Context ID |
-| --- | ---: |
-| Letters + Gemini Pro | 11 |
-| Letters + GLM-OCR | 10 |
-| Newspapers + Gemini Pro | 19 |
-| Newspapers + GLM-OCR | 18 |
-| Medieval manuscripts + Gemini Pro | 15 |
-| Medieval manuscripts + GLM-OCR | 14 |
-
-All six actions share the Original File source, hOCR media-use term, and
-destination path. The selected action replaces the node's single hOCR derivative;
-there is no separate derivative per model or document type.
-
-The selected context is immutable while an ingest is pending. After a run has
-completed, executing an action reserves a new operation, even for the same
-context, and supersedes the previous Scribe association. The old hOCR remains
-until the replacement is saved. Queued publications from superseded operations
-are skipped; new deliveries for their old Scribe resource tuples are rejected.
-Only the current completed operation can publish back to the derivative.
-
-On existing installations, `drush updatedb` installs the six missing actions
-and the completed-ingest marker. Existing customized actions are preserved.
-If the earlier prototype created media under the separate Scribe media-use term,
-reconcile those media with the canonical node hOCR before switching to these
-presets; the update does not delete or merge repository media.
+An action may still specify a positive context ID when an operator wants an
+explicit context. Repeating an action whose current context matches is a no-op;
+otherwise the existing Scribe item is reprocessed and its hOCR derivative is
+updated. Run `drush updatedb` to replace the bundled model-specific actions.
 
 For a direct service request, append the context ID to `X-Islandora-Args`:
 
@@ -263,24 +234,22 @@ and `annotations:read`; keep it in the microservice's Kubernetes secret.
 Use the existing Scyllaridae JWT/JWKS authentication and correlation secret.
 The service validates node URLs against its configured Islandora origin.
 
-Run database updates through `islandora_scribe_update_10006` and rebuild
+Run database updates through `islandora_scribe_update_10008` and rebuild
 Drupal's cache. The update retires the former Drupal book queue. Both actions
 now emit node events to `islandora-scribe-book`, following mergepdf. Alpaca
 routes these to `ALPACA_DERIVATIVE_SCRIBE_BOOK_URL`. The event carries the
 canonical node URL, operation ID and context, never Scribe credentials.
 
-Both actions require paged content. Configure each transcription action with
-a positive Scribe context ID. Seed Scribe system contexts first and use the
-actual IDs for **Medieval manuscripts + Kraken CATMuS** and **Letters + Kraken
-McCATMuS**. The new Kraken actions remain disabled until configured. Existing
-Gemini actions retain site context IDs 11/15; verify them in your workspace.
+Both actions require paged content. The transcription action uses context 0
+for automatic per-page selection; a positive context ID selects that context
+for every page.
 
 The transcription command fetches the public book manifest anonymously and
 imports it with `ignoreExistingOcr`. It reuses the active Scribe item when the
 painting and membership signature is unchanged. Reprocessing uses revisions
 saved by the signed correlation callback before any processing request, so a
-broker retry cannot transcribe a newer revision again. Changed pages replace
-the active item and retire obsolete mappings. Drupal verifies every Canvas
+broker retry cannot transcribe a newer revision again. A changed painting or
+membership signature is rejected for review. Drupal verifies every Canvas
 belongs to a Service File on a page of this book before committing mappings.
 A superseded operation cannot replace newer mappings.
 

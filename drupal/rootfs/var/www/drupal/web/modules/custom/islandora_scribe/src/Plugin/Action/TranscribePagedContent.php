@@ -22,7 +22,8 @@ final class TranscribePagedContent extends BookAction {
     $form['context_id'] = [
       '#type' => 'number',
       '#title' => $this->t('Scribe context ID'),
-      '#min' => 1,
+      '#description' => $this->t('Enter 0 to select a context automatically for each page.'),
+      '#min' => 0,
       '#step' => 1,
       '#required' => TRUE,
       '#default_value' => $this->configuration['context_id'],
@@ -36,10 +37,10 @@ final class TranscribePagedContent extends BookAction {
   public function validateConfigurationForm(array &$form, FormStateInterface $form_state) {
     if (filter_var($form_state->getValue('context_id'), FILTER_VALIDATE_INT, [
       'options' => [
-        'min_range' => 1,
+        'min_range' => 0,
       ],
     ]) === FALSE) {
-      $form_state->setErrorByName('context_id', $this->t('Select a positive Scribe context ID.'));
+      $form_state->setErrorByName('context_id', $this->t('Enter a nonnegative Scribe context ID.'));
     }
   }
 

@@ -71,6 +71,9 @@ final class WebhookController extends ControllerBase {
         return new JsonResponse($this->integration->bookCallback($data));
       }
       if ($correlation) {
+        if (isset($data['phase'])) {
+          return new JsonResponse($this->integration->reprocessCallback($data));
+        }
         $this->integration->correlate($data);
       }
       else {

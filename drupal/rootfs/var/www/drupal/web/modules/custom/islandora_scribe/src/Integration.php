@@ -3,6 +3,7 @@
 namespace Drupal\islandora_scribe;
 
 use Drupal\Core\File\FileExists;
+use Drupal\Core\Field\EntityReferenceFieldItemListInterface;
 use Drupal\Core\Url;
 use Drupal\node\NodeInterface;
 use Drupal\file\FileInterface;
@@ -45,6 +46,71 @@ final class Integration {
    */
   public function mapping(string $operation): array|false {
     return $this->database->select('islandora_scribe_mapping', 'm')->fields('m')->condition('operation_id', $operation)->execute()->fetchAssoc();
+  }
+
+  /**
+   * Returns bounded catalog signals for Scribe's per-page context rules.
+   */
+  public function catalogMetadata(NodeInterface $node): array {
+    $metadata = ['external_identifier' => (string) $node->id(), 'title' => (string) $node->label()];
+    foreach (['field_genre' => 'catalog.genre', 'field_model' => 'catalog.model', 'field_resource_type' => 'catalog.resource_type'] as $field => $key) {
+      if (!$node->hasField($field)) {
+        continue;
+      }
+      $uris = [];
+      $references = $node->get($field);
+      if (!$references instanceof EntityReferenceFieldItemListInterface) {
+        continue;
+      }
+      foreach ($references->referencedEntities() as $term) {
+        if ($term->hasField('field_external_uri') && !$term->get('field_external_uri')->isEmpty()) {
+          $uri = (string) $term->get('field_external_uri')->uri;
+          if ($uri !== '' && strlen($uri) <= 1000) {
+            $uris[$uri] = $uri;
+          }
+        }
+        if ($term->hasField('field_authority_link')) {
+          foreach ($term->get('field_authority_link')->getValue() as $link) {
+            $uri = (string) ($link['uri'] ?? '');
+            if ($uri !== '' && strlen($uri) <= 1000) {
+              $uris[$uri] = $uri;
+            }
+          }
+        }
+      }
+      if ($uris) {
+        $value = '';
+        foreach ($uris as $uri) {
+          $candidate = $value === '' ? $uri : $value . ' ' . $uri;
+          if (strlen($candidate) > 2000) {
+            break;
+          }
+          $value = $candidate;
+        }
+        $metadata[$key] = $value;
+      }
+    }
+    if ($node->hasField('field_language') && $node->get('field_language') instanceof EntityReferenceFieldItemListInterface) {
+      $languages = [];
+      foreach ($node->get('field_language')->referencedEntities() as $term) {
+        if (!$term->hasField('field_authority_link')) {
+          continue;
+        }
+        foreach ($term->get('field_authority_link')->getValue() as $link) {
+          if (($link['source'] ?? '') !== 'iso639-2') {
+            continue;
+          }
+          $uri = (string) ($link['uri'] ?? '');
+          if (preg_match('~(?:^|/)([a-z]{3})/?$~D', strtolower($uri), $matches)) {
+            $languages[$matches[1]] = TRUE;
+          }
+        }
+      }
+      if ($languages) {
+        $metadata['catalog.language'] = count($languages) === 1 ? array_key_first($languages) : 'mixed';
+      }
+    }
+    return $metadata;
   }
 
   /**
@@ -186,6 +252,133 @@ final class Integration {
   }
 
   /**
+   * Reserve an initial ingest or a retry-safe reprocess of its existing item.
+   */
+  public function reserveSingle(MediaInterface $source, string $uri, int $nodeId, string $bundle, int $termId, int $contextId): array {
+    $key = 'islandora_scribe:single:' . $nodeId . ':' . $termId;
+    if (!$this->lock->acquire($key, 120)) {
+      throw new \RuntimeException('Scribe reservation busy.');
+    }
+    try {
+      return $this->reserveSingleLocked($source, $uri, $nodeId, $bundle, $termId, $contextId);
+    }
+    finally {
+      $this->lock->release($key);
+    }
+  }
+
+  private function reserveSingleLocked(MediaInterface $source, string $uri, int $nodeId, string $bundle, int $termId, int $contextId): array {
+    $existing = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
+      ->condition('node_id', $nodeId)->condition('term_id', $termId)->execute()->fetchAssoc();
+    if (!$existing || !$existing['ingest_complete']) {
+      return $this->reserve($source, $uri, $nodeId, $bundle, $termId, $contextId) + ['reprocess' => FALSE];
+    }
+    $transaction = $this->database->startTransaction();
+    try {
+      $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
+        ->condition('operation_id', $existing['operation_id'])->forUpdate()->execute()->fetchAssoc();
+      $file = $this->mediaSource->getSourceFile($source);
+      if (!$mapping || !$mapping['ingest_complete'] || !$mapping['item_id'] || !$mapping['item_image_id'] ||
+          (int) $mapping['workspace_id'] !== $this->settings->get()['workspace_id'] ||
+          (int) $mapping['source_media_id'] !== (int) $source->id() || (int) $mapping['source_file_id'] !== (int) $file->id() ||
+          $mapping['media_bundle'] !== $bundle) {
+        throw new \RuntimeException('Existing Scribe mapping does not match the source.');
+      }
+      $pending = $this->database->select('islandora_scribe_reprocess', 'r')->fields('r')
+        ->condition('mapping_operation_id', $mapping['operation_id'])->forUpdate()->execute()->fetchAssoc();
+      if ($pending && !$pending['complete']) {
+        if ((int) $pending['context_id'] !== $contextId) {
+          throw new \RuntimeException('A different Scribe reprocess is pending for this image.');
+        }
+      }
+      else {
+        $pending = [
+          'operation_id' => bin2hex(random_bytes(16)),
+          'context_id' => $contextId,
+          'resolved_context_id' => 0,
+          'expected_revision' => 0,
+          'complete' => 0,
+        ];
+        $this->database->merge('islandora_scribe_reprocess')->keys(['mapping_operation_id' => $mapping['operation_id']])->fields($pending)->execute();
+      }
+      return $pending + ['reprocess' => TRUE, 'external_reference_id' => $mapping['external_reference_id'], 'file_uri' => $mapping['file_uri']];
+    }
+    catch (\Throwable $e) {
+      $transaction->rollBack();
+      throw $e;
+    }
+    finally {
+      unset($transaction);
+    }
+  }
+
+  /**
+   * Plans, fences, and completes a single-image reprocess from the worker.
+   */
+  public function reprocessCallback(array $data): array {
+    $operation = $data['operationId'] ?? '';
+    if (!is_string($operation) || !preg_match('/^[a-f0-9]{32}$/D', $operation)) {
+      throw new \InvalidArgumentException('Invalid operation.');
+    }
+    $key = 'islandora_scribe:reprocess:' . $operation;
+    if (!$this->lock->acquire($key, 180)) {
+      throw new \RuntimeException('Reprocess busy.');
+    }
+    try {
+      $row = $this->database->select('islandora_scribe_reprocess', 'r')->fields('r')
+        ->condition('operation_id', $operation)->execute()->fetchAssoc();
+      $mapping = $row ? $this->mapping($row['mapping_operation_id']) : FALSE;
+      if (!$mapping || (string) ($data['workspaceId'] ?? '') !== (string) $mapping['workspace_id'] ||
+          ($data['externalReferenceId'] ?? '') !== $mapping['external_reference_id'] ||
+          (string) ($data['contextId'] ?? '') !== (string) $row['context_id'] ||
+          (string) ($data['nodeId'] ?? '') !== (string) $mapping['node_id']) {
+        throw new \InvalidArgumentException('Invalid correlation tuple.');
+      }
+      $phase = $data['phase'] ?? '';
+      if ($phase === 'prepare' && !$row['complete']) {
+        $revision = $data['revision'] ?? 0;
+        $context = $data['resolvedContextId'] ?? 0;
+        if (!is_int($revision) || $revision < 1 || !is_int($context) || $context < 0 ||
+            ((int) $row['context_id'] > 0 && (int) $row['context_id'] !== $context)) {
+          throw new \InvalidArgumentException('Invalid reprocess revision or context.');
+        }
+        if (!(int) $row['expected_revision']) {
+          $this->database->update('islandora_scribe_reprocess')->fields([
+            'expected_revision' => $revision,
+            'resolved_context_id' => $context,
+          ])->condition('operation_id', $operation)->condition('expected_revision', 0)->execute();
+          $row['expected_revision'] = $revision;
+          $row['resolved_context_id'] = $context;
+        }
+      }
+      elseif ($phase === 'finish' && !$row['complete']) {
+        $noop = $data['noop'] ?? NULL;
+        if (!is_bool($noop) || (!$noop && !(int) $row['expected_revision'])) {
+          throw new \InvalidArgumentException('Invalid reprocess completion.');
+        }
+        if (!$noop) {
+          $this->pull((int) $mapping['item_image_id']);
+        }
+        $this->database->update('islandora_scribe_reprocess')->fields(['complete' => 1])->condition('operation_id', $operation)->execute();
+        $row['complete'] = 1;
+      }
+      elseif (!in_array($phase, ['plan', 'prepare', 'finish'], TRUE)) {
+        throw new \InvalidArgumentException('Invalid reprocess phase.');
+      }
+      return [
+        'itemId' => $mapping['item_id'],
+        'itemImageId' => (int) $mapping['item_image_id'],
+        'expectedRevision' => (int) $row['expected_revision'],
+        'resolvedContextId' => (int) $row['resolved_context_id'],
+        'complete' => (bool) $row['complete'],
+      ];
+    }
+    finally {
+      $this->lock->release($key);
+    }
+  }
+
+  /**
    * Called only by the separately signed Scyllaridae callback.
    */
   public function correlate(array $data): void {
@@ -272,6 +465,17 @@ final class Integration {
       $transaction = $this->database->startTransaction();
       $mapping = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
         ->condition('operation_id', $operation)->forUpdate()->execute()->fetchAssoc();
+      if (!$mapping) {
+        $reservation = $this->database->select('islandora_scribe_reprocess', 'r')->fields('r')
+          ->condition('operation_id', $operation)->forUpdate()->execute()->fetchAssoc();
+        $mapping = $reservation ? $this->mapping($reservation['mapping_operation_id']) : FALSE;
+        if (!$reservation || !$reservation['complete'] || !$mapping ||
+            (int) $mapping['node_id'] !== (int) $node->id() || $mapping['media_bundle'] !== $mediaType->id() ||
+            (int) $mapping['term_id'] !== (int) $term->id() || $mapping['file_uri'] !== $uri) {
+          throw new \InvalidArgumentException('Derivative operation mismatch.');
+        }
+        return;
+      }
       if (!$mapping || !$mapping['item_id'] || (int) $mapping['node_id'] !== (int) $node->id() || $mapping['media_bundle'] !== $mediaType->id() || (int) $mapping['term_id'] !== (int) $term->id() || $mapping['file_uri'] !== $uri) {
         throw new \InvalidArgumentException('Derivative operation mismatch.');
       }
@@ -994,7 +1198,7 @@ final class Integration {
    * Reserves correlation metadata before emitting the node event to Alpaca.
    */
   public function reserveBook(NodeInterface $book, string $mode, int $contextId): string {
-    if (!$this->isPagedContent($book) || !in_array($mode, ['transcribe', 'pdf'], TRUE) || ($mode === 'transcribe' && $contextId < 1)) {
+    if (!$this->isPagedContent($book) || !in_array($mode, ['transcribe', 'pdf'], TRUE) || $contextId < 0) {
       throw new \RuntimeException('Select paged content and a valid Scribe context.');
     }
     $settings = $this->settings->get();
@@ -1046,7 +1250,7 @@ final class Integration {
           $term = $this->termForUri('https://discoverygarden.ca/use#hocr');
           $seen = [];
           foreach ($data['images'] as $image) {
-            if (!is_int($image['id'] ?? NULL) || $image['id'] < 1 || !is_string($image['canvasUri'] ?? NULL) || !is_int($image['revision'] ?? NULL) || $image['revision'] < 0) {
+            if (!is_int($image['id'] ?? NULL) || $image['id'] < 1 || !is_string($image['canvasUri'] ?? NULL) || !is_int($image['revision'] ?? NULL) || $image['revision'] < 0 || (isset($image['reprocess']) && !is_bool($image['reprocess']))) {
               throw new \InvalidArgumentException('Invalid book page.');
             }
             $media = $this->sourceForCanvas($book, $manifest, $image['canvasUri']);
@@ -1069,7 +1273,7 @@ final class Integration {
               'item_id' => $data['itemId'],
               'item_image_id' => $image['id'],
               'ingest_complete' => 1,
-              'reprocess_revision' => $image['revision'],
+              'reprocess_revision' => ($image['reprocess'] ?? TRUE) ? $image['revision'] : 0,
               'last_revision' => $reuse && $old ? (int) $old['last_revision'] : 0,
             ])->condition('operation_id', $mapping['operation_id'])->execute();
           }
@@ -1116,6 +1320,7 @@ final class Integration {
       $original = $this->termForUri('http://pcdm.org/use#OriginalFile');
       return [
         'name' => $book->label(),
+        'metadata' => $this->catalogMetadata($book),
         'externalReferenceId' => $book->uuid(),
         'itemId' => $state['item_id'],
         'sourceSignature' => $state['source_signature'],

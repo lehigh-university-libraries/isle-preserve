@@ -394,6 +394,20 @@ final class PagedContentTest extends KernelTestBase {
   }
 
   /**
+   * Unchanged page contexts must remain out of the reprocess work list.
+   */
+  public function testReusedPageWithSameContextIsNotReprocessed(): void {
+    $first = $this->bookRequest();
+    $this->integration->bookCallback($this->correlation($first));
+    $next = $this->bookRequest();
+    $body = $this->correlation($next, 'book-item', 3);
+    $body['images'][0]['reprocess'] = FALSE;
+    $result = $this->integration->bookCallback($body);
+    self::assertSame([['id' => 7, 'revision' => 0]], $result['reprocess']);
+    self::assertSame($result['reprocess'], $this->integration->bookCallback($body)['reprocess']);
+  }
+
+  /**
    * Tests that Drupal returns metadata without calling Scribe.
    */
   public function testNodeEventReservesOnlyCorrelationMetadata(): void {

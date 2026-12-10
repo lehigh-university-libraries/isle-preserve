@@ -3,9 +3,9 @@ status: true
 dependencies:
   module:
     - islandora_scribe
-id: transcribe_scribe_paged_letters_gemini_pro
-label: 'Transcribe paged content: Letters + Gemini Pro'
+id: transcribe_scribe_paged_content
+label: 'Transcribe paged content using Scribe'
 type: node
 plugin: transcribe_scribe_paged_content
 configuration:
-  context_id: 11
+  context_id: 0

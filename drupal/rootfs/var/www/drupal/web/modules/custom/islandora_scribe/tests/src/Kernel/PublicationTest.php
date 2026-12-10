@@ -4,6 +4,7 @@ namespace Drupal\Tests\islandora_scribe\Kernel;
 
 use Drush\Log\DrushLoggerManager;
 use Drupal\Core\Field\FieldItemListInterface;
+use Drupal\Core\Field\EntityReferenceFieldItemListInterface;
 use Drupal\Core\Access\AccessResult;
 use Drupal\islandora_scribe\Controller\EditorController;
 use Drupal\islandora_scribe\Commands\ScribeCommands;
@@ -39,6 +40,31 @@ use Psr\Log\NullLogger;
  */
 #[\PHPUnit\Framework\Attributes\Group('islandora_scribe')]
 final class PublicationTest extends KernelTestBase {
+  public function testCatalogMetadataIncludesGettyAndCatalogLanguage(): void {
+    $node = $this->createMock(NodeInterface::class);
+    $node->method('id')->willReturn(123);
+    $node->method('label')->willReturn('Page');
+    $node->method('hasField')->willReturnCallback(fn($name) => in_array($name, ['field_genre', 'field_language'], TRUE));
+    $genreTerm = $this->createMock(TermInterface::class);
+    $genreTerm->method('hasField')->willReturnCallback(fn($name) => $name === 'field_authority_link');
+    $uri = $this->createMock(FieldItemListInterface::class);
+    $uri->method('getValue')->willReturn([['source' => 'aat', 'uri' => 'http://vocab.getty.edu/aat/300026656']]);
+    $genreTerm->method('get')->willReturn($uri);
+    $genre = $this->createMock(EntityReferenceFieldItemListInterface::class);
+    $genre->method('referencedEntities')->willReturn([$genreTerm]);
+    $languageTerm = $this->createMock(TermInterface::class);
+    $languageTerm->method('hasField')->willReturn(TRUE);
+    $authority = $this->createMock(FieldItemListInterface::class);
+    $authority->method('getValue')->willReturn([['source' => 'iso639-2', 'uri' => 'http://id.loc.gov/vocabulary/iso639-2/lat']]);
+    $languageTerm->method('get')->willReturn($authority);
+    $language = $this->createMock(EntityReferenceFieldItemListInterface::class);
+    $language->method('referencedEntities')->willReturn([$languageTerm]);
+    $node->method('get')->willReturnCallback(fn($name) => $name === 'field_genre' ? $genre : $language);
+    self::assertSame([
+      'external_identifier' => '123', 'title' => 'Page',
+      'catalog.genre' => 'http://vocab.getty.edu/aat/300026656', 'catalog.language' => 'lat',
+    ], $this->integration->catalogMetadata($node));
+  }
   /**
    * {@inheritdoc}
    */
@@ -489,6 +515,12 @@ final class PublicationTest extends KernelTestBase {
     $node->method('access')->willReturn(AccessResult::allowed());
     self::assertTrue($controller->access($node)->isAllowed());
     self::assertStringContainsString('itemImageId=7', $controller->open($node)->getTargetUrl());
+    $unmapped = $this->createMock(NodeInterface::class);
+    $unmapped->method('id')->willReturn(201);
+    $unmapped->method('access')->willReturn(AccessResult::allowed());
+    self::assertFalse($controller->access($unmapped)->isAllowed());
+    $routes = \Symfony\Component\Yaml\Yaml::parseFile(dirname(__DIR__, 3) . '/islandora_scribe.routing.yml');
+    self::assertSame($routes['islandora_scribe.editor']['requirements']['_custom_access'], $routes['islandora_scribe.pull']['requirements']['_custom_access']);
   }
 
   /**
@@ -777,6 +809,36 @@ final class PublicationTest extends KernelTestBase {
     }
     $this->expectException(\RuntimeException::class);
     $this->integration->reserve($source, 'public://context-55.hocr', 3, 'file', 4, 56);
+  }
+
+  public function testSingleReprocessingReusesMappingAndFencesRevision(): void {
+    $db = $this->container->get('database');
+    $db->update('islandora_scribe_mapping')->fields(['node_id' => 200, 'term_id' => 5, 'media_bundle' => 'file', 'source_file_id' => 20])->condition('operation_id', $this->mapping['operation_id'])->execute();
+    $source = $this->createMock(MediaInterface::class);
+    $source->method('id')->willReturn(1);
+    $first = $this->integration->reserveSingle($source, 'public://test.hocr', 200, 'file', 5, 55);
+    $again = $this->integration->reserveSingle($source, 'public://test.hocr', 200, 'file', 5, 55);
+    self::assertTrue($first['reprocess']);
+    self::assertSame($first['operation_id'], $again['operation_id']);
+    self::assertNotSame($this->mapping['operation_id'], $first['operation_id']);
+    try {
+      $this->integration->reserveSingle($source, 'public://test.hocr', 200, 'file', 5, 56);
+      self::fail('A conflicting reprocess was accepted');
+    }
+    catch (\RuntimeException $e) {
+    }
+    $request = ['operationId' => $first['operation_id'], 'externalReferenceId' => 'source-uuid', 'workspaceId' => 42, 'nodeId' => 200, 'contextId' => 55, 'phase' => 'plan'];
+    self::assertSame('item-1', $this->integration->reprocessCallback($request)['itemId']);
+    $request['phase'] = 'prepare';
+    $request['revision'] = 3;
+    $request['resolvedContextId'] = 55;
+    self::assertSame(3, $this->integration->reprocessCallback($request)['expectedRevision']);
+    $request['revision'] = 4;
+    self::assertSame(3, $this->integration->reprocessCallback($request)['expectedRevision']);
+    $request['phase'] = 'finish';
+    $request['noop'] = TRUE;
+    self::assertTrue($this->integration->reprocessCallback($request)['complete']);
+    self::assertSame('item-1', $this->integration->mapping($this->mapping['operation_id'])['item_id']);
   }
 
   /**
