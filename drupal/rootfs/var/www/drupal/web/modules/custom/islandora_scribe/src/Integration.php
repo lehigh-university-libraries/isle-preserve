@@ -53,7 +53,12 @@ final class Integration {
    */
   public function catalogMetadata(NodeInterface $node): array {
     $metadata = ['external_identifier' => (string) $node->id(), 'title' => (string) $node->label()];
-    foreach (['field_genre' => 'catalog.genre', 'field_model' => 'catalog.model', 'field_resource_type' => 'catalog.resource_type'] as $field => $key) {
+    $fields = [
+      'field_genre' => 'catalog.genre',
+      'field_model' => 'catalog.model',
+      'field_resource_type' => 'catalog.resource_type',
+    ];
+    foreach ($fields as $field => $key) {
       if (!$node->hasField($field)) {
         continue;
       }
@@ -267,6 +272,9 @@ final class Integration {
     }
   }
 
+  /**
+   * Reserves reprocessing while the source mapping is locked.
+   */
   private function reserveSingleLocked(MediaInterface $source, string $uri, int $nodeId, string $bundle, int $termId, int $contextId): array {
     $existing = $this->database->select('islandora_scribe_mapping', 'm')->fields('m')
       ->condition('node_id', $nodeId)->condition('term_id', $termId)->execute()->fetchAssoc();
@@ -301,7 +309,11 @@ final class Integration {
         ];
         $this->database->merge('islandora_scribe_reprocess')->keys(['mapping_operation_id' => $mapping['operation_id']])->fields($pending)->execute();
       }
-      return $pending + ['reprocess' => TRUE, 'external_reference_id' => $mapping['external_reference_id'], 'file_uri' => $mapping['file_uri']];
+      return $pending + [
+        'reprocess' => TRUE,
+        'external_reference_id' => $mapping['external_reference_id'],
+        'file_uri' => $mapping['file_uri'],
+      ];
     }
     catch (\Throwable $e) {
       $transaction->rollBack();
