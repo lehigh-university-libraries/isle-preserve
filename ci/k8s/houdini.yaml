@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-imagemagick
-          image: islandora/houdini:houdini-vips@sha256:24326820da2180928377a062627721089d15c838984794c788ccdca2955e4281
+          image: islandora/houdini:houdini-vips@sha256:bec05785a824bbcb84fd2ac6799f73ad93e0ead0dbdea2380c97e61fbf5200c2
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
