@@ -29,7 +29,7 @@ spec:
         fsGroup: 1000
       initContainers:
         - name: model-download
-          image: docker.io/curlimages/curl@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6
+          image: docker.io/curlimages/curl@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -43,7 +43,7 @@ spec:
               mountPath: /models
       containers:
         - name: lightonocr
-          image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:6bbf1bd33f7f5e12bbeb6d6f08c1df30367bb03727521bc222e286ee083eb5e3
+          image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:1bee19406ea656879348cc0ac02cc5292d76a25e9d73afcc8c26e15871cca979
           args:
             - --model
             - /models/model.gguf

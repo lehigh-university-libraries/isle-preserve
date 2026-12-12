@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-tn-zip
-          image: ghcr.io/lehigh-university-libraries/scyllaridae-tn-zip:main@sha256:a56c36001c75bec290cc3a59e992ac4dec72e6d52f75553df794b42d10b7ce5d
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-tn-zip:main@sha256:8740b26f72ca8b70bf0352aa9e1aec46dcc66d21b3ed748b169062b503f12b2b
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"

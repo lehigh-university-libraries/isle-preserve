@@ -26,7 +26,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-scribe-book
-          image: lehighlts/scyllaridae-scribe-book:main@sha256:f2f8ff4edacfe67add99242493b99a8a95b5f3422732eb1b5d4e616318634a3a
+          image: lehighlts/scyllaridae-scribe-book:main@sha256:872c1e0b5635a150793f42a0e1d004fd7387ec1ac2ec906b9e628581009bed32
           imagePullPolicy: IfNotPresent
           env:
             - name: SCRIBE_API_URL

@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-crayfits
-          image: islandora/crayfits:7.1.3@sha256:397636e775bb9c07c60954c20810c4f8a7dc0a8b0ab115cafee71d4a6216a451
+          image: islandora/crayfits:7.2.1@sha256:74cdbb50c2b51fb9a7414c3b3e4a7f18829739d2debbbb36ae77def056498680
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
