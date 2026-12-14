@@ -267,3 +267,31 @@ vector, prepares and downloads the export, then uploads it with
 mergepdf. The destination is `private://derivatives/YYYY/MM/pc/NID.pdf`.
 A revision conflict or invalid export leaves the existing PDF untouched.
 PDFs are never attached automatically.
+
+## Searchable PDFs from uploaded documents
+
+The **Generate searchable PDF using Scribe** node action preserves an existing
+PDF Original File as a Preservation Master when one does not already exist.
+The source remains an Original File while processing; after successful delivery
+it becomes preservation-only and the new PDF becomes the Original File. It
+uses an existing PDF Preservation Master when available. Scribe processes
+the rendered pages as one ordered item using automatic context selection;
+mergepdf assembles their hOCR and images into a new Original File. The
+Preserve deployment then creates the optional cover-page Service File and
+extracts text for search. Newly uploaded PDFs enter the same workflow.
+
+Deploy the BuildKit `scyllaridae-scribe-pdf` image and mergepdf's assembly
+image, configure the existing Scribe Kubernetes secret and apply the Preserve
+`ci/k8s/scribe-pdf.yaml` resources. Import the Preserve configuration, run
+database updates through `islandora_scribe_update_10009`, rebuild Drupal's
+cache, and restart Alpaca with the `islandora-scribe-pdf` queue configured.
+The Scribe key needs `items:create`, `items:write`, `items:read`,
+`transcription:read`, and `annotations:read`. The private assembly endpoint
+does not require a separate credential.
+
+The current upload API limits a PDF to 1,000 pages and 2 GiB of rendered
+images. The service retains its source and rendered pages on temporary disk
+while the request runs. A retry resumes the existing Scribe batch; if the
+source has changed, it fails safely rather than replacing an existing item.
+An already-running PDF request can be superseded by a later action, and its
+late result will not overwrite the newer Original File.

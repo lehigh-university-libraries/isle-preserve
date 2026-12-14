@@ -340,6 +340,14 @@ function lehigh_islandora_media_update(EntityInterface $media) {
   if ($media->getOriginal()) {
     lehigh_islandora_track_transcription_media($media->getOriginal());
     lehigh_islandora_queue_hocr_pdf($media, $media->getOriginal());
+    // Replacing an existing PDF Original is an update, so fire the same
+    // derivative event as a newly created Scribe Original.
+    if ($media->bundle() === 'document' && $media->hasField('field_media_document') &&
+        !$media->field_media_document->isEmpty() && $media->field_media_document->entity &&
+        str_starts_with($media->field_media_document->entity->getFileUri(), 'private://derivatives/scribe-pdf/') &&
+        (int) $media->field_media_document->target_id !== (int) $media->getOriginal()->field_media_document->target_id) {
+      \Drupal::service('event_dispatcher')->dispatch(new MediaInsertEvent($media), MediaInsertEvent::NAME);
+    }
   }
   if (isset($media->field_media_of) &&
     !$media->field_media_of->isEmpty() &&
@@ -508,6 +516,19 @@ function lehigh_islandora_node_presave(EntityInterface $entity) {
  * Implements hook_ENTITY_TYPE_presave().
  */
 function lehigh_islandora_media_presave(EntityInterface $media) {
+  // Keep a newly uploaded PDF as the preservation source. Scribe writes its
+  // output to a separate Original File, so it must never replace this media.
+  if ($media->isNew() && lehigh_islandora_is_scribe_pdf($media) &&
+      $media->field_media_use->entity->field_external_uri->uri === 'http://pcdm.org/use#OriginalFile') {
+    $term = \Drupal::service('islandora.utils')->getTermForUri('http://pcdm.org/use#PreservationMasterFile');
+    $node = $media->field_media_of->entity;
+    if ($term && !\Drupal::service('islandora.utils')->getMediaWithTerm($node, $term)) {
+      // Keep the Original File available until Scribe returns a replacement.
+      $uses = $media->field_media_use->getValue();
+      array_unshift($uses, ['target_id' => $term->id()]);
+      $media->set('field_media_use', $uses);
+    }
+  }
   // For microsoft 365 documents
   // set the original file to preservation master
   // so we can create original file being pdf
@@ -520,6 +541,26 @@ function lehigh_islandora_media_presave(EntityInterface $media) {
       $media->field_media_use->entity->label() === 'Original File') {
     $media->set('field_media_use', lehigh_islandora_get_tid_by_name('Preservation Master File', 'islandora_media_use'));
   }
+}
+
+/**
+ * Identify source PDFs for Scribe without reprocessing its own output.
+ */
+function lehigh_islandora_is_scribe_pdf(EntityInterface $media): bool {
+  if ($media->bundle() !== 'document' || !$media->hasField('field_media_of') ||
+      $media->field_media_of->isEmpty() || !$media->field_media_of->entity ||
+      !$media->hasField('field_media_use') || $media->field_media_use->isEmpty() ||
+      !$media->field_media_use->entity || !$media->hasField('field_media_document') ||
+      $media->field_media_document->isEmpty() || !$media->field_media_document->entity) {
+    return FALSE;
+  }
+  $node = $media->field_media_of->entity;
+  $file = $media->field_media_document->entity;
+  return $node->hasField('field_model') && !$node->field_model->isEmpty() &&
+    $node->field_model->entity &&
+    $node->field_model->entity->field_external_uri->uri === 'https://schema.org/DigitalDocument' &&
+    $file->getMimeType() === 'application/pdf' &&
+    !str_starts_with($file->getFileUri(), 'private://derivatives/scribe-pdf/');
 }
 
 /**

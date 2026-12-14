@@ -291,3 +291,15 @@ function islandora_scribe_update_10008(): void {
     }
   }
 }
+
+/**
+ * Install the searchable PDF derivative action on existing sites.
+ */
+function islandora_scribe_update_10009(): void {
+  $actions = \Drupal::entityTypeManager()->getStorage('action');
+  $defaults = new FileStorage(__DIR__ . '/config/install');
+  $sync = \Drupal::service('config.storage.sync');
+  if (!$actions->load('generate_scribe_pdf') && !$sync->exists('system.action.generate_scribe_pdf')) {
+    $actions->create($defaults->read('system.action.generate_scribe_pdf'))->save();
+  }
+}

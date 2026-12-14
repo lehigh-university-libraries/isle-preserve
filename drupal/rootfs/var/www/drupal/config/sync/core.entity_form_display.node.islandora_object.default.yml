@@ -96,6 +96,7 @@ dependencies:
     - controlled_access_terms
     - entity_browser
     - field_group
+    - file
     - geolocation
     - islandora_collection_tabs
     - lehigh_islandora
@@ -111,7 +112,6 @@ third_party_settings:
         - field_viewer_override
         - langcode
         - field_weight
-        - translation
         - status
         - promote
         - uid
@@ -416,8 +416,8 @@ third_party_settings:
     group_collection_display:
       children:
         - field_collection_tabs
-        - field_crop_thumbnails_top
         - field_generate_pdf
+        - field_crop_thumbnails_top
       label: 'Collection Display'
       region: hidden
       parent_name: group_metadata_tabs
@@ -714,6 +714,13 @@ content:
     weight: 9
     region: content
     settings: {  }
+    third_party_settings: {  }
+  field_file_uploads:
+    type: file_generic
+    weight: 7
+    region: content
+    settings:
+      progress_indicator: throbber
     third_party_settings: {  }
   field_frequency:
     type: entity_reference_autocomplete
@@ -1173,7 +1180,6 @@ hidden:
   field_creator_email: true
   field_description: true
   field_display_hints: true
-  field_file_uploads: true
   field_lcsh_topic: true
   field_self_submission_creator: true
   field_subject: true

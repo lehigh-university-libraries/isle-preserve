@@ -29,6 +29,7 @@ report-only:
         - 'https://cantaloupe.libops.io'
         - 'https://maps.googleapis.com'
         - 'https://maps.gstatic.com'
+        - 'https://library.lehigh.edu'
     object-src:
       base: none
     script-src:
@@ -38,6 +39,7 @@ report-only:
         - 'https://*.googletagmanager.com'
         - 'https://www.lehigh.edu'
         - 'https://challenges.cloudflare.com'
+        - 'https://library.lehigh.edu'
     style-src:
       base: self
       flags:

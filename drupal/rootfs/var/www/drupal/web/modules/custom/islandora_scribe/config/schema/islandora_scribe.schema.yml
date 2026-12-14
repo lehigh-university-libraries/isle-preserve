@@ -33,6 +33,10 @@ action.configuration.generate_scribe_hocr_derivative:
       type: string
       label: Destination path
 
+action.configuration.generate_scribe_pdf_derivative:
+  type: action.configuration.generate_scribe_hocr_derivative
+  label: Scribe PDF derivative
+
 action.configuration.transcribe_scribe_paged_content:
   type: mapping
   label: Scribe paged-content transcription

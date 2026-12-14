@@ -59,13 +59,25 @@ class MediaInsertSubscriber implements EventSubscriberInterface {
           !lehigh_islandora_node_has_parent_generate_pdf_disabled($node)) {
           $action_name = 'microsoft_document_to_pdf';
         }
+        elseif (lehigh_islandora_is_scribe_pdf($media)) {
+          $action_name = 'generate_scribe_pdf';
+        }
       }
       elseif ($media->field_media_use->entity->field_external_uri->uri === 'http://pcdm.org/use#OriginalFile') {
-        if ($node->hasField('field_add_coverpage') &&
+        if (lehigh_islandora_is_scribe_pdf($media)) {
+          $action_name = 'generate_scribe_pdf';
+        }
+        elseif ($node->hasField('field_add_coverpage') &&
           !$node->field_add_coverpage->isEmpty() &&
           $node->field_add_coverpage->value &&
           $media->bundle() == 'document') {
           $action_name = 'digital_document_add_coverpage';
+        }
+        elseif ($media->bundle() === 'document' && !$media->field_media_document->isEmpty() &&
+          $media->field_media_document->entity &&
+          str_starts_with($media->field_media_document->entity->getFileUri(), 'private://derivatives/scribe-pdf/')) {
+          // Without a cover page, extract search text from the Scribe Original.
+          $action_name = 'get_ocr_from_image';
         }
         // @todo if zip, parse directory tree and create manifest
       }

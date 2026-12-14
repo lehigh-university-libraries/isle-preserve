@@ -46,7 +46,7 @@ triplestore.indexer.max-concurrent-consumers={{ getenv "ALPACA_TRIPLESTORE_INDEX
 triplestore.indexer.async-consumer={{ getenv "ALPACA_TRIPLESTORE_INDEXER_ASYNC_CONSUMER" }}
 
 # Derivative services
-derivative.systems.installed=fits,homarus,houdini,ocr,coverpage,mergepdf,libreoffice,whisper,ocrpdf,htr,scribe,scribebook,cleanpdf,warc,zip
+derivative.systems.installed=fits,homarus,houdini,ocr,coverpage,mergepdf,libreoffice,whisper,ocrpdf,htr,scribe,scribebook,scribepdf,cleanpdf,warc,zip
 
 derivative.fits.enabled={{ getenv "ALPACA_DERIVATIVE_FITS_ENABLED" }}
 derivative.fits.in.stream={{ getenv "ALPACA_DERIVATIVE_FITS_QUEUE" }}
@@ -147,6 +147,13 @@ derivative.coverpage.max-concurrent-consumers=-1
 derivative.coverpage.async-consumer=true
 
 # Node requests are processed by Scyllaridae, like mergepdf.
+derivative.scribepdf.enabled=true
+derivative.scribepdf.in.stream=queue:islandora-scribe-pdf
+derivative.scribepdf.service.url={{ getenv "ALPACA_DERIVATIVE_SCRIBE_PDF_URL" }}
+derivative.scribepdf.concurrent-consumers=1
+derivative.scribepdf.max-concurrent-consumers=1
+derivative.scribepdf.async-consumer=true
+
 derivative.scribebook.enabled=true
 derivative.scribebook.in.stream=queue:islandora-scribe-book
 derivative.scribebook.service.url={{ getenv "ALPACA_DERIVATIVE_SCRIBE_BOOK_URL" }}

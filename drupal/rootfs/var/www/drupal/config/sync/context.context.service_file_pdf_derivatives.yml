@@ -25,8 +25,8 @@ conditions:
     negate: false
     context_mapping:
       media: '@islandora.media_route_context_provider:media'
-    uri: 'http://purl.org/coar/resource_type/c_1843'
-    logic: and
+    uri: 'http://purl.org/coar/resource_type/c_1843,https://schema.org/DigitalDocument'
+    logic: or
 reactions:
   derivative:
     id: derivative

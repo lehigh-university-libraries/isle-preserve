@@ -22,7 +22,7 @@ services:
       - ./certs/rootCA.pem:/app/ca.pem:r
   mergepdf:
     logging: *logging
-    image: islandora/mergepdf:7.1.3@sha256:c4622c706cc56ee1106ccbc5f53ba9b9d22e6b472140326a3cf67df1836ae092
+    image: islandora/mergepdf:reuse-hocr@sha256:ae9e18e0018d627b5ac8714fbc3208eecf206f36cb2a647ba797a57fbb1d20eb
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
       MAX_THREADS: 3

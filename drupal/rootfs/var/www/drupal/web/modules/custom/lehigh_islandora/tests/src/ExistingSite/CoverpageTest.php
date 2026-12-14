@@ -3,6 +3,8 @@
 namespace Drupal\Tests\lehigh_islandora\ExistingSite;
 
 use Drupal\media\Entity\Media;
+use Drupal\Core\File\FileExists;
+use Drupal\Core\File\FileSystemInterface;
 use Drupal\user\Entity\User;
 
 require_once __DIR__ . '/DerivativeTestBase.php';
@@ -39,10 +41,17 @@ class CoverpageTest extends DerivativeTestBase {
 
     $nids[] = $node->id();
 
+    // Cover-page generation begins once Scribe has produced an Original File.
+    // Use that output as the fixture so this test does not depend on a live
+    // Scribe instance or how long transcription takes.
+    $directory = 'private://derivatives/scribe-pdf/tests';
+    $filesystem = \Drupal::service('file_system');
+    $filesystem->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
+    $filesystem->copy('public://tests/test.pdf', $directory . '/test.pdf', FileExists::Replace);
     $file_storage = \Drupal::entityTypeManager()->getStorage('file');
     /** @var \Drupal\file\FileInterface $entity */
     $file = $file_storage->create([
-      'uri' => "public://tests/test.pdf",
+      'uri' => $directory . '/test.pdf',
       'filename' => "test.pdf",
       'filemime' => 'application/pdf',
     ]);

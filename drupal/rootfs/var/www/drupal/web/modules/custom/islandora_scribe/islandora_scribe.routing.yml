@@ -45,6 +45,26 @@ islandora_scribe.derivative:
       taxonomy_term:
         type: entity:taxonomy_term
 
+islandora_scribe.pdf_derivative:
+  path: '/islandora-scribe/pdf/{operation}/node/{node}/media/{media_type}/{taxonomy_term}/{source}/{source_file}'
+  defaults:
+    _controller: '\Drupal\islandora_scribe\Controller\DerivativeController::receivePdf'
+  methods: [PUT]
+  requirements:
+    operation: '[a-f0-9]{32}'
+    source: '[1-9][0-9]*'
+    source_file: '[1-9][0-9]*'
+    _custom_access: '\Drupal\islandora\Controller\MediaSourceController::putToNodeAccess'
+  options:
+    _auth: ['basic_auth', 'cookie', 'jwt_auth']
+    parameters:
+      node:
+        type: entity:node
+      media_type:
+        type: entity:media_type
+      taxonomy_term:
+        type: entity:taxonomy_term
+
 islandora_scribe.book:
   path: '/islandora-scribe/book'
   defaults:
