@@ -3,6 +3,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: islandora-crayfits
+  annotations:
+    traefik.ingress.kubernetes.io/service.serverstransport: islandora-metadata-microservices@kubernetescrd
 spec:
   selector:
     app: islandora-crayfits

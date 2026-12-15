@@ -3,6 +3,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: islandora-whisper
+  annotations:
+    traefik.ingress.kubernetes.io/service.serverstransport: islandora-metadata-microservices@kubernetescrd
 spec:
   selector:
     app: islandora-whisper
