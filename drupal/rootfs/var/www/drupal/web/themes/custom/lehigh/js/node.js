@@ -34,6 +34,9 @@
             $(this).click();
           });
         }
+        if (!this.closest('[data-source-browser]')) {
+          Drupal.behaviors.lehighNode.syncPageHash('#' + drupalSettings.mirador_view_id);
+        }
         if (this.closest('[data-source-browser]') || !window.location.hash) {
           return;
         }
@@ -162,6 +165,55 @@
         });
       }
     },
+    /**
+     * Keeps "#page/N" in the URL in step with the page Mirador shows, so the
+     * address bar is always a link to the current page. The .block-mirador
+     * handler above reads the same format on load.
+     */
+    syncPageHash: function(viewerId) {
+      let attempts = 0;
+      const timer = setInterval(() => {
+        const instances = Drupal.IslandoraMirador && Drupal.IslandoraMirador.instances;
+        const instance = instances && instances[viewerId];
+        if (!instance) {
+          if (++attempts >= 500) {
+            clearInterval(timer);
+          }
+          return;
+        }
+        clearInterval(timer);
+        let lastCanvas = null;
+        instance.store.subscribe(() => {
+          const state = instance.store.getState();
+          const win = Object.values(state.windows || {})[0];
+          if (!win || !win.canvasId || win.canvasId === lastCanvas) {
+            return;
+          }
+          // The first canvas is Mirador starting up, not the reader paging.
+          const initial = lastCanvas === null;
+          lastCanvas = win.canvasId;
+          if (initial) {
+            return;
+          }
+          const manifest = state.manifests[win.manifestId] && state.manifests[win.manifestId].json;
+          const canvases = manifest && manifest.sequences && manifest.sequences[0] && manifest.sequences[0].canvases;
+          if (!canvases || canvases.length < 2) {
+            return;
+          }
+          const index = canvases.findIndex(c => c['@id'] === win.canvasId);
+          if (index === -1) {
+            return;
+          }
+          const page = 'page/' + (index + 1);
+          // Leave links that already point here alone, e.g. "#page/3/cdmzoom:...".
+          if (('/' + window.location.hash.substring(1) + '/').includes('/' + page + '/')) {
+            return;
+          }
+          history.replaceState(history.state, '', window.location.pathname + window.location.search + '#' + page);
+        });
+      }, 100);
+    },
+
     parseCdmzoom: function(cdmzoomString) {
       let paramString = cdmzoomString.startsWith('cdmzoom:') 
         ? cdmzoomString.substring(8) 

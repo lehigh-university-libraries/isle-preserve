@@ -235,7 +235,8 @@
                 "Show label on summary": "assets/patches/drupal/facets/summary-label.patch"
             },
             "drupal/islandora": {
-                "read from OCFL root": "assets/patches/drupal/islandora/fcrepo-ro.patch"
+                "read from OCFL root": "assets/patches/drupal/islandora/fcrepo-ro.patch",
+                "Declare ImageService3 type on IIIF Image API 3 services (Islandora/islandora#1126)": "assets/patches/drupal/islandora/iiif3-image-service-type.patch"
             },
             "born-digital/islandora_iiif_hocr": {
                 "d11": "assets/patches/born-digital/islandora_iiif_hocr/d11.patch"

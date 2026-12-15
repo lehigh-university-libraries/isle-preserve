@@ -1,5 +1,5 @@
 {
-    "_hash": "482dade740aeaa2aca6755f4bf821eb5fc8e051cb002bad8b2856fbccd848b9f",
+    "_hash": "c3331301eb17fb203f0313da566326ebc81a1e7bd126a89dc569102f1b45df2b",
     "patches": {
         "league/flysystem": [
             {
@@ -111,6 +111,16 @@
                 "description": "read from OCFL root",
                 "url": "assets/patches/drupal/islandora/fcrepo-ro.patch",
                 "sha256": "d6fc16d8b160ca9f6ad64e130b9222c701e7d257611653eaf6a9c152cfe409e8",
+                "depth": 1,
+                "extra": {
+                    "provenance": "root"
+                }
+            },
+            {
+                "package": "drupal/islandora",
+                "description": "Declare ImageService3 type on IIIF Image API 3 services (Islandora/islandora#1126)",
+                "url": "assets/patches/drupal/islandora/iiif3-image-service-type.patch",
+                "sha256": "bf8f9ea3988f5b5aeec77df830368fdc461f1b631254fda491f47c30c67786f3",
                 "depth": 1,
                 "extra": {
                     "provenance": "root"

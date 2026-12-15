@@ -1333,6 +1333,16 @@ function lehigh_islandora_on_campus() {
  * Implements hook_preprocess_mirador().
  */
 function lehigh_islandora_preprocess_mirador(array &$variables): void {
+  // Mirador only offers book view when the manifest is marked "paged", which
+  // Islandora's manifests never are. Mirror Mirador's default views, minus
+  // that restriction, so book view is always selectable.
+  $selector = '#' . $variables['mirador_view_id'];
+  $variables['#attached']['drupalSettings']['mirador']['viewers'][$selector]['window']['views'] = [
+    ['key' => 'single', 'behaviors' => ['individuals']],
+    ['key' => 'book'],
+    ['key' => 'scroll', 'behaviors' => ['continuous']],
+    ['key' => 'gallery'],
+  ];
   if (isset($variables['window_config']['textOverlay'])) {
     $selector = '#' . $variables['mirador_view_id'];
     $viewer = &$variables['#attached']['drupalSettings']['mirador']['viewers'][$selector];
