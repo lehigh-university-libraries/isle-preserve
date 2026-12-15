@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_text_extraction
 id: get_vtt_from_audio
-label: 'Create VTT file from Audio or Video'
+label: 'A/V - create transcript using OpenAI Whisper'
 type: node
 plugin: generate_ocr_derivative
 configuration:

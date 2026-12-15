@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_iiif
 id: add_image_dimensions_retrieved_from_the_iiif_server
-label: 'Add image dimensions retrieved from the IIIF server'
+label: 'Image - Add dimensions retrieved from the IIIF server'
 type: node
 plugin: media_attributes_from_iiif_action
 configuration:

@@ -17,8 +17,7 @@ $entity_type_manager = \Drupal::entityTypeManager();
 $node_storage   = $entity_type_manager->getStorage('node');
 $action_storage = $entity_type_manager->getStorage('action');
 
-$image_action = $action_storage->load('image_generate_a_service_file_from_an_original_file');
-$tiff_action  = $action_storage->load('generate_a_jp2_service_file');
+$tiff_action = $action_storage->load('generate_a_jp2_service_file');
 
 $d_args = [
   // original file taxonomy term ID
@@ -49,13 +48,9 @@ while (1) {
 
   $nodes = $node_storage->loadMultiple(array_keys($nids));
   foreach ($nids as $nid => $mime_type) {
-    switch($mime_type) {
+    switch ($mime_type) {
       case 'image/jp2':
       case 'image/jpeg':
-        $image_action->execute([
-          $nodes[$nid]
-        ]);
-        break;
       case 'image/tiff':
         $tiff_action->execute([
           $nodes[$nid]

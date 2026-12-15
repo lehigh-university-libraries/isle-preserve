@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_image
 id: generate_an_image_derivative
-label: 'Audio - generate thumbnail'
+label: 'Audio - Generate a thumbnail from waveform'
 type: node
 plugin: generate_image_derivative
 configuration:

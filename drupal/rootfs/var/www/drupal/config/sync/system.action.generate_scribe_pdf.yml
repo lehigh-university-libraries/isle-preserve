@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_scribe
 id: generate_scribe_pdf
-label: 'Generate searchable PDF using Scribe'
+label: 'Digital Document - Add OCR to PDF (scribe/complex)'
 type: node
 plugin: generate_scribe_pdf_derivative
 configuration:

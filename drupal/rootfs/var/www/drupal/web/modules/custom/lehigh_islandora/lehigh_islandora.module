@@ -899,6 +899,29 @@ function lehigh_islandora_views_query_alter(ViewExecutable $view, QueryPluginBas
 /**
  * Implements hook_form_FORM_ID_alter().
  */
+function lehigh_islandora_form_views_form_content_page_1_alter(array &$form, FormStateInterface $form_state, $form_id): void {
+  lehigh_islandora_sort_bulk_actions($form);
+}
+
+/**
+ * Implements hook_form_BASE_FORM_ID_alter().
+ */
+function lehigh_islandora_form_views_form_manage_members_page_1_alter(array &$form, FormStateInterface $form_state, $form_id): void {
+  lehigh_islandora_sort_bulk_actions($form);
+}
+
+/**
+ * Sorts bulk actions by label while preserving their submitted action IDs.
+ */
+function lehigh_islandora_sort_bulk_actions(array &$form): void {
+  if (isset($form['header']['node_bulk_form']['action']['#options'])) {
+    natcasesort($form['header']['node_bulk_form']['action']['#options']);
+  }
+}
+
+/**
+ * Implements hook_form_FORM_ID_alter().
+ */
 function lehigh_islandora_form_node_islandora_object_form_alter(array &$form, FormStateInterface $form_state, $form_id) {
   $request = \Drupal::request();
   $display_name = $request->query->get('display');

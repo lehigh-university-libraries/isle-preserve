@@ -5,8 +5,10 @@ dependencies:
   module:
     - islandora_scribe
 id: transcribe_scribe_paged_content
-label: 'Transcribe paged content using Scribe'
+label: 'Paged Content - add hOCR for all children using Scribe'
 type: node
 plugin: transcribe_scribe_paged_content
 configuration:
+  queue: islandora-scribe-book
+  event: 'Generate Derivative'
   context_id: 0

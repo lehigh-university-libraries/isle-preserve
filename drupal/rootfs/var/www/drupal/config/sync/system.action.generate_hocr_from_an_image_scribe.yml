@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_scribe
 id: generate_hocr_from_an_image_scribe
-label: 'Generate hOCR using Scribe'
+label: 'Image - Generate hOCR  (scribe/complex)'
 type: node
 plugin: generate_scribe_hocr_derivative
 configuration:

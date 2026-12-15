@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_fits
 id: microsoft_document_to_pdf
-label: 'File - Convert Excel/PowerPoint/Word Document to PDF'
+label: 'Digital Document - Convert MS Document to PDF'
 type: node
 plugin: generate_fits_derivative
 configuration:
