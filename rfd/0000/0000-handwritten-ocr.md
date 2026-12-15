@@ -5,7 +5,7 @@ state: draft
 
 # RFD 0000 — Making handwritten and printed collections searchable with Scribe
 
-**Required approvers** — Special Collections and Library Technology
+**Required approver** — The Preserve Committee
 
 ## Decision requested
 
