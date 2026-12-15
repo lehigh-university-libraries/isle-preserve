@@ -8,7 +8,7 @@ spec:
     app: islandora-mergepdf
   ports:
     - protocol: TCP
-      port: 8091
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,22 +27,26 @@ spec:
     spec:
       containers:
         - name: scyllaridae-mergepdf
-          image: lehighlts/scyllaridae-mergepdf:main@sha256:674deec79735440275df81ac79cacf5431158259af9f509df5bd2251582c1030
+          image: islandora/mergepdf:reuse-hocr@sha256:ae9e18e0018d627b5ac8714fbc3208eecf206f36cb2a647ba797a57fbb1d20eb
           imagePullPolicy: IfNotPresent
           env:
             - name: MAX_THREADS
               value: "7"
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "128Mi"
+              memory: "24Gi"
               cpu: "500m"
             limits:
               memory: "24Gi"
           ports:
             - containerPort: 8080
-              hostPort: 8091
           readinessProbe:
             httpGet:
               path: /healthcheck

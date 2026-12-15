@@ -1,0 +1,53 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: islandora-tn-zip
+spec:
+  selector:
+    app: islandora-tn-zip
+  ports:
+    - protocol: TCP
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: islandora-tn-zip
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: islandora-tn-zip
+  template:
+    metadata:
+      labels:
+        app: islandora-tn-zip
+    spec:
+      containers:
+        - name: scyllaridae-tn-zip
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-tn-zip:main@sha256:a56c36001c75bec290cc3a59e992ac4dec72e6d52f75553df794b42d10b7ce5d
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: "JWKS_URI"
+              value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthcheck
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10

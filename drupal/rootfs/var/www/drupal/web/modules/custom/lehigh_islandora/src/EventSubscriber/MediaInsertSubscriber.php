@@ -4,6 +4,7 @@ namespace Drupal\lehigh_islandora\EventSubscriber;
 
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Drupal\lehigh_islandora\Event\MediaInsertEvent;
+use Drupal\lehigh_islandora\Plugin\QueueWorker\IslandoraEventsCron;
 
 /**
  * Subscribes to custom media insert events.
@@ -54,16 +55,29 @@ class MediaInsertSubscriber implements EventSubscriberInterface {
         // @todo if zip, parse directory tree and create manifest
       }
       elseif ($media->field_media_use->entity->field_external_uri->uri === 'http://pcdm.org/use#PreservationMasterFile') {
-        if (lehigh_islandora_media_is_ms_document($media)) {
+        if (lehigh_islandora_media_is_ms_document($media) &&
+          !lehigh_islandora_node_has_parent_generate_pdf_disabled($node)) {
           $action_name = 'microsoft_document_to_pdf';
+        }
+        elseif (lehigh_islandora_is_scribe_pdf($media)) {
+          $action_name = 'generate_scribe_pdf';
         }
       }
       elseif ($media->field_media_use->entity->field_external_uri->uri === 'http://pcdm.org/use#OriginalFile') {
-        if ($node->hasField('field_add_coverpage') &&
+        if (lehigh_islandora_is_scribe_pdf($media)) {
+          $action_name = 'generate_scribe_pdf';
+        }
+        elseif ($node->hasField('field_add_coverpage') &&
           !$node->field_add_coverpage->isEmpty() &&
           $node->field_add_coverpage->value &&
           $media->bundle() == 'document') {
           $action_name = 'digital_document_add_coverpage';
+        }
+        elseif ($media->bundle() === 'document' && !$media->field_media_document->isEmpty() &&
+          $media->field_media_document->entity &&
+          str_starts_with($media->field_media_document->entity->getFileUri(), 'private://derivatives/scribe-pdf/')) {
+          // Without a cover page, extract search text from the Scribe Original.
+          $action_name = 'get_ocr_from_image';
         }
         // @todo if zip, parse directory tree and create manifest
       }
@@ -80,39 +94,10 @@ class MediaInsertSubscriber implements EventSubscriberInterface {
           if (is_null($parent->entity)) {
             continue;
           }
-
-          // See if all service files have been created
-          // for the parent paged content item.
-          $readyToAggregate = \Drupal::database()->query('SELECT m.entity_id
-            FROM node__field_model m
-            INNER JOIN node__field_member_of c ON field_member_of_target_id = m.entity_id
-            INNER JOIN media__field_media_of cm ON cm.field_media_of_target_id = c.entity_id
-            INNER JOIN media__field_media_use cmu ON cmu.entity_id = cm.entity_id
-            WHERE m.entity_id = :nid
-              AND cmu.field_media_use_target_id = :service
-              AND field_model_target_id = :paged
-            GROUP BY m.entity_id HAVING COUNT(*) = (
-              SELECT COUNT(*)
-                FROM node__field_model m
-                INNER JOIN node__field_member_of c ON field_member_of_target_id = m.entity_id
-                INNER JOIN media__field_media_of cm ON cm.field_media_of_target_id = c.entity_id
-                INNER JOIN media__field_media_use cmu ON cmu.entity_id = cm.entity_id
-                WHERE m.entity_id = :nid
-                  AND cmu.field_media_use_target_id = :original
-                  AND field_model_target_id = :paged
-            )
-            LIMIT 1', [
-              ':nid' => $parent->entity->id(),
-              ':original' => lehigh_islandora_get_tid_by_name('Original File', 'islandora_media_use'),
-              ':service' => lehigh_islandora_get_tid_by_name('Service File', 'islandora_media_use'),
-              ':paged' => lehigh_islandora_get_tid_by_name('Paged Content', 'islandora_models'),
-            ])->fetchField();
-          if ($readyToAggregate) {
-            lehigh_islandora_clear_disk_cache($parent->entity);
-            $action_storage = \Drupal::entityTypeManager()->getStorage('action');
-            $action = $action_storage->load('paged_content_created_aggregated_pdf');
-            $action->execute([$parent->entity]);
+          if (!$this->allChildrenWithOriginalFilesHaveServiceFiles($parent->entity->id(), (int) $node->id())) {
+            continue;
           }
+          IslandoraEventsCron::insertItem('node', $parent->entity->id(), 'paged_content_created_aggregated_pdf', TRUE);
         }
       }
 
@@ -123,6 +108,47 @@ class MediaInsertSubscriber implements EventSubscriberInterface {
       }
       $action_name = '';
     }
+  }
+
+  /**
+   * Checks whether all children with original files have service files.
+   */
+  protected function allChildrenWithOriginalFilesHaveServiceFiles(int $parent_nid, ?int $current_child_nid = NULL) : bool {
+    $original_tid = (int) lehigh_islandora_get_tid_by_name('Original File', 'islandora_media_use');
+    $service_tid = (int) lehigh_islandora_get_tid_by_name('Service File', 'islandora_media_use');
+
+    $missing = \Drupal::database()->query(
+      'SELECT child.entity_id
+       FROM {node__field_member_of} child
+       WHERE child.field_member_of_target_id = :parent_nid
+         AND EXISTS (
+           SELECT 1
+           FROM {media__field_media_of} mo
+           INNER JOIN {media__field_media_use} mu ON mu.entity_id = mo.entity_id
+           WHERE mo.field_media_of_target_id = child.entity_id
+             AND mu.field_media_use_target_id = :original_tid
+         )
+         AND (
+           child.entity_id <> :current_child_nid
+           OR :current_child_nid IS NULL
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM {media__field_media_of} mo
+           INNER JOIN {media__field_media_use} mu ON mu.entity_id = mo.entity_id
+           WHERE mo.field_media_of_target_id = child.entity_id
+             AND mu.field_media_use_target_id = :service_tid
+         )
+       LIMIT 1',
+      [
+        ':parent_nid' => $parent_nid,
+        ':current_child_nid' => $current_child_nid,
+        ':original_tid' => $original_tid,
+        ':service_tid' => $service_tid,
+      ]
+    )->fetchField();
+
+    return $missing === FALSE;
   }
 
 }

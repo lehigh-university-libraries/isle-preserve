@@ -5,24 +5,22 @@
  * Contains lehigh_islandora.module.
  */
 
-use Drupal\Core\Datetime\DrupalDateTime;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Routing\RouteMatchInterface;
-use Drupal\islandora\Event\StompHeaderEvent;
-use Drupal\islandora\Event\StompHeaderEventException;
+use Drupal\Core\StreamWrapper\StreamWrapperManager;
 use Drupal\node\Entity\Node;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\user\Entity\User;
 use Drupal\views\Plugin\views\query\QueryPluginBase;
 use Drupal\views\ViewExecutable;
 use Drupal\views\Views;
-use Stomp\Exception\StompException;
-use Stomp\Transport\Message;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Component\Serialization\Json;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\RequestException;
 use Drupal\lehigh_islandora\Event\MediaInsertEvent;
+use Drupal\lehigh_islandora\Plugin\QueueWorker\IslandoraEventsCron;
+use Drupal\Core\Session\UserSession;
 
 /**
  * Implements hook_help().
@@ -38,6 +36,61 @@ function lehigh_islandora_help($route_name, RouteMatchInterface $route_match) {
 
     default:
   }
+}
+
+/**
+ * Implements hook_cron().
+ */
+function lehigh_islandora_cron() {
+  $lock = \Drupal::lock();
+
+  $lock_id = 'lehigh_islandora_deadletter';
+
+  $results = \Drupal::database()->query('SELECT SUBSTRING(`name`, 1, LENGTH(`name`) - LENGTH(SUBSTRING_INDEX(`name`, \'_\', -1)) - 1) AS `action_name`,
+      COUNT(*) AS count
+      FROM `queue`
+      GROUP BY `action_name`');
+
+  $action_storage = \Drupal::entityTypeManager()->getStorage('action');
+  foreach ($results as $row) {
+    $action = $action_storage->load($row->action_name);
+
+    // This isn't an action we know about, continue looking.
+    if (empty($action)) {
+      continue;
+    }
+
+    // If we can't acquire a lock, it means we've already alerted the channel
+    // so bail.
+    if (!$lock->acquire($lock_id, 864000.0)) {
+      return;
+    }
+
+    $webhook_url = getenv('SLACK_WEBHOOK_LIBTECH');
+    if (!$webhook_url) {
+      return;
+    }
+
+    $payload = [
+      'msg' => 'Dead letter queue needs investigation: https://' . getenv('DRUPAL_DEFAULT_SITE_URL') . '/admin/reports/queue',
+    ];
+    try {
+      \Drupal::httpClient()->post($webhook_url, [
+        'headers' => ['Content-Type' => 'application/json'],
+        'body' => Json::encode($payload),
+      ]);
+    }
+    catch (RequestException $e) {
+      \Drupal::logger('lehigh_islandora')->error('Failed to send message to Slack: @message', ['@message' => $e->getMessage()]);
+    }
+
+    // Stop processing.
+    return;
+  }
+
+  // No items in queue
+  // release the lock so if an item is added to the queue we get an alert.
+  $lock->release($lock_id);
 }
 
 /**
@@ -113,23 +166,61 @@ function lehigh_islandora_theme_registry_alter(array &$theme_registry) {
 }
 
 /**
- * Check if a node is embargoed.
+ * Implements hook_theme().
  */
-function lehigh_islandora_node_is_embargoed($node) {
-  if (!is_object($node) ||
-    !$node->hasField('field_edtf_date_embargo') ||
-    $node->field_edtf_date_embargo->isEmpty()) {
-    return FALSE;
+function lehigh_islandora_theme($existing, $type, $theme, $path) {
+  return [
+    'lehigh_source_browser' => [
+      'variables' => [
+        'browser' => [],
+        'selected_issue_viewer' => [],
+      ],
+      'template' => 'lehigh-source-browser',
+    ],
+  ];
+}
+
+/**
+ * Implements hook_preprocess_media().
+ */
+function lehigh_islandora_preprocess_media(&$vars) {
+  if ($vars['view_mode'] !== 'default_islandora_display') {
+    return;
+  }
+  if (lehigh_islandora_on_campus()) {
+    return;
   }
 
-  foreach ($node->field_edtf_date_embargo as $embargo) {
-    $d = new DrupalDateTime($embargo->value, 'UTC');
-    if ($d->getTimestamp() > time()) {
-      return $d;
+  $media = $vars['media'];
+  $node = $media->get('field_media_of')->entity;
+  if (!lehigh_islandora_node_is_locally_restricted($node)) {
+    return;
+  }
+
+  $vars['content'] = [
+    '#markup' => '<div class="alert alert-warning" role="alert">
+      This file is locally restricted to on-campus only. Please <a href="/contact-support">contact us</a> for access.
+    </div>',
+  ];
+}
+
+/**
+ * Implements hook_preprocess_block().
+ */
+function lehigh_islandora_preprocess_block(&$vars) {
+  if (lehigh_islandora_on_campus()) {
+    return;
+  }
+
+  if (!empty($vars['plugin_id']) && $vars['plugin_id'] == 'views_block:downloads-block_1') {
+    $route_match = \Drupal::routeMatch();
+    $node = $route_match->getParameter('node');
+    if (lehigh_islandora_node_is_locally_restricted($node)) {
+      $vars['content'] = [];
+      $vars['label'] = '';
+      return;
     }
   }
-
-  return FALSE;
 }
 
 /**
@@ -139,15 +230,12 @@ function lehigh_islandora_metatags_attachments_alter(array &$metatag_attachments
   // See if the node, or one of the parents in the hierarchy,
   // have google scholar metatags set to be hidden.
   $node = \Drupal::routeMatch()->getParameter('node');
+  if (!$node || !is_object($node) || $node->bundle() !== 'islandora_object') {
+    return;
+  }
+
   if ($node && is_object($node) && $node->bundle() === 'islandora_object') {
     $depth = 0;
-    if (lehigh_islandora_node_is_embargoed($node)) {
-      foreach ($metatag_attachments['#attached']['html_head'] as $id => $attachment) {
-        if ($attachment[1] == 'citation_pdf_url') {
-          unset($metatag_attachments['#attached']['html_head'][$id]);
-        }
-      }
-    }
     while ($depth < 20 && $node->hasField('field_hide_gscholar_metatags')) {
       if (!$node->field_hide_gscholar_metatags->isEmpty()
         && $node->field_hide_gscholar_metatags->value) {
@@ -171,6 +259,19 @@ function lehigh_islandora_metatags_attachments_alter(array &$metatag_attachments
       else {
         break;
       }
+    }
+  }
+
+  if (!lehigh_islandora_node_is_locally_restricted($node)) {
+    return;
+  }
+  if (lehigh_islandora_on_campus()) {
+    return;
+  }
+
+  foreach ($metatag_attachments['#attached']['html_head'] as $id => $attachment) {
+    if ($attachment[1] == 'citation_pdf_url') {
+      unset($metatag_attachments['#attached']['html_head'][$id]);
     }
   }
 }
@@ -206,6 +307,7 @@ function lehigh_islandora_hide_hocr($node) {
  * Implements hook_ENTITY_TYPE_insert().
  */
 function lehigh_islandora_media_insert(EntityInterface $media) {
+  lehigh_islandora_track_transcription_media($media);
   $dispatcher = \Drupal::service('event_dispatcher');
   $event = new MediaInsertEvent($media);
   $dispatcher->dispatch($event, MediaInsertEvent::NAME);
@@ -234,6 +336,19 @@ function lehigh_islandora_media_insert(EntityInterface $media) {
  * Implements hook_ENTITY_TYPE_update().
  */
 function lehigh_islandora_media_update(EntityInterface $media) {
+  lehigh_islandora_track_transcription_media($media);
+  if ($media->getOriginal()) {
+    lehigh_islandora_track_transcription_media($media->getOriginal());
+    lehigh_islandora_queue_hocr_pdf($media, $media->getOriginal());
+    // Replacing an existing PDF Original is an update, so fire the same
+    // derivative event as a newly created Scribe Original.
+    if ($media->bundle() === 'document' && $media->hasField('field_media_document') &&
+        !$media->field_media_document->isEmpty() && $media->field_media_document->entity &&
+        str_starts_with($media->field_media_document->entity->getFileUri(), 'private://derivatives/scribe-pdf/') &&
+        (int) $media->field_media_document->target_id !== (int) $media->getOriginal()->field_media_document->target_id) {
+      \Drupal::service('event_dispatcher')->dispatch(new MediaInsertEvent($media), MediaInsertEvent::NAME);
+    }
+  }
   if (isset($media->field_media_of) &&
     !$media->field_media_of->isEmpty() &&
     !is_null($media->field_media_of->entity)) {
@@ -245,6 +360,7 @@ function lehigh_islandora_media_update(EntityInterface $media) {
  * Implements hook_ENTITY_TYPE_delete().
  */
 function lehigh_islandora_media_delete(EntityInterface $media) {
+  lehigh_islandora_track_transcription_media($media);
   if ($media->bundle() == 'image' &&
     !$media->field_media_use->isEmpty() &&
     !$media->field_media_of->isEmpty() &&
@@ -261,6 +377,97 @@ function lehigh_islandora_media_delete(EntityInterface $media) {
     !$media->field_media_of->isEmpty() &&
     !is_null($media->field_media_of->entity)) {
     lehigh_islandora_clear_disk_cache($media->field_media_of->entity);
+  }
+}
+
+/**
+ * Marks a transcription's node and its parents for search reindexing.
+ */
+function lehigh_islandora_track_transcription_media(EntityInterface $media) {
+  if (!$media->hasField('field_media_use') || !$media->hasField('field_media_of')) {
+    return;
+  }
+  $relevant = FALSE;
+  foreach ($media->get('field_media_use')->referencedEntities() as $term) {
+    $uri = $term->hasField('field_external_uri') ? ($term->get('field_external_uri')->uri ?? '') : '';
+    if (in_array($uri, ['https://discoverygarden.ca/use#hocr', 'http://pcdm.org/use#ExtractedText'], TRUE) || (int) $term->id() === 20) {
+      $relevant = TRUE;
+      break;
+    }
+  }
+  if (!$relevant) {
+    return;
+  }
+  foreach ($media->get('field_media_of')->referencedEntities() as $node) {
+    lehigh_islandora_track_hocr_nodes($node);
+  }
+}
+
+/**
+ * Queues a parent PDF when an hOCR media file is replaced.
+ */
+function lehigh_islandora_queue_hocr_pdf(EntityInterface $media, EntityInterface $original) {
+  if (!$media->hasField('field_media_use') || !$media->hasField('field_media_of')) {
+    return;
+  }
+  $hocr = FALSE;
+  foreach ($media->get('field_media_use')->referencedEntities() as $term) {
+    if ($term->hasField('field_external_uri') && $term->get('field_external_uri')->uri === 'https://discoverygarden.ca/use#hocr') {
+      $hocr = TRUE;
+      break;
+    }
+  }
+  if (!$hocr) {
+    return;
+  }
+  $source = \Drupal::service('islandora.media_source_service');
+  $file = $source->getSourceFile($media);
+  $previous = $source->getSourceFile($original);
+  if (!$file || ($previous && $file->id() == $previous->id())) {
+    return;
+  }
+  foreach ($media->get('field_media_of')->referencedEntities() as $node) {
+    if (!$node->hasField('field_model') || !$node->hasField('field_member_of')) {
+      continue;
+    }
+    foreach ($node->get('field_model')->referencedEntities() as $model) {
+      if ($model->hasField('field_external_uri') && $model->get('field_external_uri')->uri === 'http://id.loc.gov/ontologies/bibframe/part') {
+        foreach ($node->get('field_member_of')->referencedEntities() as $parent) {
+          IslandoraEventsCron::insertItem('node', $parent->id(), 'paged_content_created_aggregated_pdf', TRUE);
+        }
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Marks a node and its immediate parents for search reindexing.
+ */
+function lehigh_islandora_track_hocr_nodes(EntityInterface $node) {
+  $nodes = [$node];
+  if ($node->hasField('field_member_of')) {
+    $nodes = array_merge($nodes, $node->get('field_member_of')->referencedEntities());
+  }
+  $storage = \Drupal::entityTypeManager()->getStorage('search_api_index');
+  foreach (['default_solr_index', 'hocr'] as $index_id) {
+    $index = $storage->load($index_id);
+    if (!$index || !$index->status() || !$index->hasValidTracker() || !$index->isValidDatasource('entity:node')) {
+      continue;
+    }
+    $datasource = $index->getDatasource('entity:node');
+    $ids = [];
+    foreach ($nodes as $indexed_node) {
+      foreach ($indexed_node->getTranslationLanguages() as $language) {
+        $id = $datasource->getItemId($indexed_node->getTranslation($language->getId())->getTypedData());
+        if ($id !== NULL) {
+          $ids[$id] = $id;
+        }
+      }
+    }
+    if ($ids) {
+      $index->trackItemsUpdated('entity:node', array_values($ids));
+    }
   }
 }
 
@@ -309,14 +516,51 @@ function lehigh_islandora_node_presave(EntityInterface $entity) {
  * Implements hook_ENTITY_TYPE_presave().
  */
 function lehigh_islandora_media_presave(EntityInterface $media) {
+  // Keep a newly uploaded PDF as the preservation source. Scribe writes its
+  // output to a separate Original File, so it must never replace this media.
+  if ($media->isNew() && lehigh_islandora_is_scribe_pdf($media) &&
+      $media->field_media_use->entity->field_external_uri->uri === 'http://pcdm.org/use#OriginalFile') {
+    $term = \Drupal::service('islandora.utils')->getTermForUri('http://pcdm.org/use#PreservationMasterFile');
+    $node = $media->field_media_of->entity;
+    if ($term && !\Drupal::service('islandora.utils')->getMediaWithTerm($node, $term)) {
+      // Keep the Original File available until Scribe returns a replacement.
+      $uses = $media->field_media_use->getValue();
+      array_unshift($uses, ['target_id' => $term->id()]);
+      $media->set('field_media_use', $uses);
+    }
+  }
   // For microsoft 365 documents
   // set the original file to preservation master
   // so we can create original file being pdf
   // then service file being.
   if (lehigh_islandora_media_is_ms_document($media) &&
+      $media->hasField('field_media_of') &&
+      !$media->field_media_of->isEmpty() &&
+      !is_null($media->field_media_of->entity) &&
+      !lehigh_islandora_node_has_parent_generate_pdf_disabled($media->field_media_of->entity) &&
       $media->field_media_use->entity->label() === 'Original File') {
     $media->set('field_media_use', lehigh_islandora_get_tid_by_name('Preservation Master File', 'islandora_media_use'));
   }
+}
+
+/**
+ * Identify source PDFs for Scribe without reprocessing its own output.
+ */
+function lehigh_islandora_is_scribe_pdf(EntityInterface $media): bool {
+  if ($media->bundle() !== 'document' || !$media->hasField('field_media_of') ||
+      $media->field_media_of->isEmpty() || !$media->field_media_of->entity ||
+      !$media->hasField('field_media_use') || $media->field_media_use->isEmpty() ||
+      !$media->field_media_use->entity || !$media->hasField('field_media_document') ||
+      $media->field_media_document->isEmpty() || !$media->field_media_document->entity) {
+    return FALSE;
+  }
+  $node = $media->field_media_of->entity;
+  $file = $media->field_media_document->entity;
+  return $node->hasField('field_model') && !$node->field_model->isEmpty() &&
+    $node->field_model->entity &&
+    $node->field_model->entity->field_external_uri->uri === 'https://schema.org/DigitalDocument' &&
+    $file->getMimeType() === 'application/pdf' &&
+    !str_starts_with($file->getFileUri(), 'private://derivatives/scribe-pdf/');
 }
 
 /**
@@ -398,7 +642,9 @@ function lehigh_islandora_set_parent_thumbnail($node) {
  * Implements hook_ENTITY_TYPE_insert().
  */
 function lehigh_islandora_node_insert(EntityInterface $entity) {
+  lehigh_islandora_track_hocr_nodes($entity);
   lehigh_islandora_clear_disk_cache($entity);
+  \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidateForNode($entity);
   if ($entity->hasField('field_input_source') &&
     $entity->field_input_source->value == 'input_form') {
     $webhook_url = getenv('SLACK_WEBHOOK');
@@ -425,14 +671,65 @@ function lehigh_islandora_node_insert(EntityInterface $entity) {
  * Implements hook_ENTITY_TYPE_update().
  */
 function lehigh_islandora_node_update(EntityInterface $entity) {
+  lehigh_islandora_track_hocr_nodes($entity);
+  if ($entity->getOriginal()) {
+    lehigh_islandora_track_hocr_nodes($entity->getOriginal());
+  }
   lehigh_islandora_clear_disk_cache($entity);
+  \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidateForNode($entity, $entity->getOriginal());
 }
 
 /**
  * Implements hook_ENTITY_TYPE_delete().
  */
 function lehigh_islandora_node_delete(EntityInterface $entity) {
+  lehigh_islandora_track_hocr_nodes($entity);
   lehigh_islandora_clear_disk_cache($entity);
+  \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidateForNode($entity);
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_update().
+ *
+ * Subject labels appear in every source index, so a rename clears them all.
+ */
+function lehigh_islandora_taxonomy_term_update(EntityInterface $entity) {
+  $original = $entity->getOriginal();
+  if ($original && ($original->label() !== $entity->label() || $original->isPublished() !== $entity->isPublished())) {
+    \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidate();
+  }
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_delete().
+ */
+function lehigh_islandora_taxonomy_term_delete(EntityInterface $entity) {
+  \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidate();
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_insert().
+ */
+function lehigh_islandora_lehigh_source_index_entry_insert(EntityInterface $entity) {
+  \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidate([(int) $entity->get('source')->target_id]);
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_update().
+ */
+function lehigh_islandora_lehigh_source_index_entry_update(EntityInterface $entity) {
+  $sources = [(int) $entity->get('source')->target_id];
+  if ($original = $entity->getOriginal()) {
+    $sources[] = (int) $original->get('source')->target_id;
+  }
+  \Drupal::service('lehigh_islandora.journal_browser.repository')->invalidate($sources);
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_delete().
+ */
+function lehigh_islandora_lehigh_source_index_entry_delete(EntityInterface $entity) {
+  lehigh_islandora_lehigh_source_index_entry_insert($entity);
 }
 
 /**
@@ -453,6 +750,7 @@ function lehigh_islandora_clear_disk_cache(EntityInterface $node) {
   // Remove cached IIIF manifests from disk
   // for this node and its parent.
   $base_dir = $filesystem->realpath("private://iiif/$current_domain");
+  $canonical_dir = $filesystem->realpath("private://canonical/$current_domain/0");
   $nids = [$node->id()];
   if ($node->hasField('field_member_of')) {
     foreach ($node->field_member_of as $parent) {
@@ -465,97 +763,14 @@ function lehigh_islandora_clear_disk_cache(EntityInterface $node) {
   foreach ($nids as $nid) {
     $pattern = $base_dir . '/*/node/' . $nid . '/*.*';
     array_map('unlink', glob($pattern));
-    lehigh_islandora_warm_cache($nid);
-  }
-}
 
-/**
- * Warm cache for a node.
- */
-function lehigh_islandora_warm_cache($nid) {
-  $node = Node::load($nid);
-  if (!$node) {
-    return;
-  }
+    $pattern = "$canonical_dir/node/$nid/*.html";
+    array_map('unlink', glob($pattern));
 
-  $eventGenerator = \Drupal::service('islandora.eventgenerator');
-  $stomp = \Drupal::service('islandora.stomp');
-  $logger = \Drupal::logger('lehigh_islandora');
-  $eventDispatcher = Drupal::service('event_dispatcher');
-
-  try {
-    $account = User::load(\Drupal::currentUser()->id());
-    $data = [
-      'queue' => 'islandora-cache-warmer',
-      'event' => 'Create',
-    ];
-
-    $event = $eventDispatcher->dispatch(
-      new StompHeaderEvent($node, $account, $data, $data),
-      StompHeaderEvent::EVENT_NAME
-    );
-
-    $json = $eventGenerator->generateEvent($node, $account, $data);
-    $eventMessage = json_decode($json);
-    // Add the special target to crawl this node.
-    $eventMessage->target = $node->toUrl()->setAbsolute()->toString();
-    $json = json_encode($eventMessage);
-    $message = new Message(
-      $json,
-      $event->getHeaders()->all()
-    );
-  }
-  catch (StompHeaderEventException $e) {
-    $logger->error($e->getMessage());
-    return;
-  }
-  catch (StompException $e) {
-    $logger->error("Unable to connect to JMS Broker: @msg", ["@msg" => $e->getMessage()]);
-    return;
-  }
-  catch (\RuntimeException $e) {
-    $logger->error('Error generating event: @msg', ['@msg' => $e->getMessage()]);
-    return;
-  }
-
-  // Send the message.
-  try {
-    $stomp->begin();
-    $stomp->send("islandora-cache-warmer", $message);
-    $stomp->commit();
-  }
-  catch (StompException $e) {
-    // Log it.
-    $logger->error(
-      'Error publishing message: @msg',
-      ['@msg' => $e->getMessage()]
-    );
-  }
-
-  // Also cache the IIIF manifest.
-  if ($node->hasField('field_model') && !$node->field_model->isEmpty()
-    && !is_null($node->field_model->entity)) {
-    $model = $node->field_model->entity->label();
-    $iiif_url = "[node:url:unaliased:absolute]/manifest";
-    if (in_array($model, ['Publication Issue', 'Paged Content'])) {
-      $iiif_url = "[node:url:unaliased:absolute]/book-manifest";
-    }
-    $eventMessage->target = \Drupal::service('token')->replace($iiif_url, ['node' => $node]);
-    $json = json_encode($eventMessage);
-    $message = new Message(
-      $json,
-      $event->getHeaders()->all()
-    );
-    try {
-      $stomp->begin();
-      $stomp->send("islandora-cache-warmer", $message);
-      $stomp->commit();
-    }
-    catch (StompException $e) {
-      $logger->error(
-        'Error publishing message: @msg',
-        ['@msg' => $e->getMessage()]
-      );
+    foreach (['node', 'browse-items'] as $arg0) {
+      $alias = \Drupal::service('path_alias.manager')->getAliasByPath("/$arg0/$nid");
+      $pattern = $canonical_dir . $alias . "/*.html";
+      array_map('unlink', glob($pattern));
     }
   }
 }
@@ -614,67 +829,93 @@ function lehigh_islandora_get_ocfl_dir(string $objectId) : string {
  * Implements hook_views_query_alter().
  */
 function lehigh_islandora_views_query_alter(ViewExecutable $view, QueryPluginBase $query) {
-  if ($view->id() == 'browse') {
-    if (isset($view->args[0])) {
-      $arg = (int) $view->args[0];
+  if ($view->id() !== 'browse') {
+    return;
+  }
+  $request = \Drupal::request();
+
+  if (isset($view->args[0])) {
+    $arg = (int) $view->args[0];
+  }
+  else {
+    $current_path = \Drupal::service('path.current')->getPath();
+    $current_path = ltrim($current_path, '/');
+    $path_parts = explode('/', $current_path);
+    if (isset($path_parts[1]) && is_numeric($path_parts[1])) {
+      $arg = (int) $path_parts[1];
     }
     else {
-      $current_path = \Drupal::service('path.current')->getPath();
-      $current_path = ltrim($current_path, '/');
-      $path_parts = explode('/', $current_path);
-      if (isset($path_parts[1]) && is_numeric($path_parts[1])) {
-        $arg = (int) $path_parts[1];
-      }
-      else {
-        $arg = -1;
-      }
+      $arg = -1;
     }
+  }
 
-    // Get the term IDs we filter on.
-    $models = [
-      'collection' => lehigh_islandora_get_tid_by_name('Collection', 'islandora_models'),
-      'sub-collection' => lehigh_islandora_get_tid_by_name('Sub-Collection', 'islandora_models'),
-      'page' => lehigh_islandora_get_tid_by_name('Page', 'islandora_models'),
-    ];
+  // Get the term IDs we filter on.
+  $models = [
+    'collection' => lehigh_islandora_get_tid_by_name('Collection', 'islandora_models'),
+    'sub-collection' => lehigh_islandora_get_tid_by_name('Sub-Collection', 'islandora_models'),
+    'page' => lehigh_islandora_get_tid_by_name('Page', 'islandora_models'),
+  ];
 
-    // /browse-items/-1 -> all non-collection items
-    // browse all items
-    if ($arg == -1) {
-      $query->addCondition('field_model', array_values($models), 'NOT IN');
-      if (empty($_GET['sort_bef_combine'])) {
-        $query->sort('search_api_relevance', 'DESC');
-      }
+  // /browse-items/-1 -> all non-collection items
+  // browse all items
+  if ($arg == -1) {
+    $query->addCondition('field_model', array_values($models), 'NOT IN');
+    if ($request->query->get('sort_bef_combine') === NULL) {
+      $query->sort('search_api_relevance', 'DESC');
     }
-    // /browse-items/0
-    // browse all collections
-    elseif ($arg == 0) {
-      $query->addCondition('field_model', [
-        $models['collection'],
-        $models['sub-collection'],
-      ], 'IN');
+  }
+  // /browse-items/0
+  // browse all collections
+  elseif ($arg == 0) {
+    $query->addCondition('field_model', [
+      $models['collection'],
+      $models['sub-collection'],
+    ], 'IN');
 
-      $query->addCondition('field_member_of', [1, 2, 185], 'IN');
-      $query->sort('title');
+    $query->addCondition('field_member_of', [1, 2, 185], 'IN');
+    $query->sort('title');
+  }
+  // Browse a specific collection
+  // /browse-items/([1-9]([0-9]+)?) -> all items in collection.
+  else {
+    $query->addCondition('field_model', [$models['page']], 'NOT IN');
+
+    // Search all sub collections
+    // otherwise only show direct descendants.
+    $field = $request->query->get('search_api_fulltext') === NULL ? 'field_member_of' : 'field_descendant_of';
+    $query->addCondition($field, [$arg], 'IN');
+
+    // See if there's a custom sort on this collection.
+    $sort = \Drupal::database()->query('SELECT field_sort_by_value FROM {node__field_sort_by} WHERE entity_id = :id', [':id' => $arg])->fetchField();
+    if ($sort && $request->query->get('sort_bef_combine') === NULL) {
+      $components = explode('_', $sort);
+      $direction = array_pop($components);
+      $sort_by = implode('_', $components);
+      $query->sort($sort_by, $direction);
     }
-    // Browse a specific collection
-    // /browse-items/([1-9]([0-9]+)?) -> all items in collection.
-    else {
-      $query->addCondition('field_model', [$models['page']], 'NOT IN');
+  }
+}
 
-      // Search all sub collections
-      // otherwise only show direct descendants.
-      $field = empty($_GET['search_api_fulltext']) ? 'field_member_of' : 'field_descendant_of';
-      $query->addCondition($field, [$arg], 'IN');
+/**
+ * Implements hook_form_FORM_ID_alter().
+ */
+function lehigh_islandora_form_views_form_content_page_1_alter(array &$form, FormStateInterface $form_state, $form_id): void {
+  lehigh_islandora_sort_bulk_actions($form);
+}
 
-      // See if there's a custom sort on this collection.
-      $sort = \Drupal::database()->query('SELECT field_sort_by_value FROM {node__field_sort_by} WHERE entity_id = :id', [':id' => $arg])->fetchField();
-      if ($sort && empty($_GET['sort_bef_combine'])) {
-        $components = explode('_', $sort);
-        $direction = array_pop($components);
-        $sort_by = implode('_', $components);
-        $query->sort($sort_by, $direction);
-      }
-    }
+/**
+ * Implements hook_form_BASE_FORM_ID_alter().
+ */
+function lehigh_islandora_form_views_form_manage_members_page_1_alter(array &$form, FormStateInterface $form_state, $form_id): void {
+  lehigh_islandora_sort_bulk_actions($form);
+}
+
+/**
+ * Sorts bulk actions by label while preserving their submitted action IDs.
+ */
+function lehigh_islandora_sort_bulk_actions(array &$form): void {
+  if (isset($form['header']['node_bulk_form']['action']['#options'])) {
+    natcasesort($form['header']['node_bulk_form']['action']['#options']);
   }
 }
 
@@ -707,50 +948,6 @@ function lehigh_islandora_preprocess_node(&$vars) {
 }
 
 /**
- * Implements hook_file_download().
- */
-function lehigh_islandora_file_download($uri) {
-  $nodes = \Drupal::database()->query("SELECT field_media_of_target_id, field_edtf_date_embargo_value FROM {file_managed} f
-    LEFT JOIN {media__field_media_audio_file} a ON field_media_audio_file_target_id = f.fid
-    LEFT JOIN {media__field_media_document} d ON field_media_document_target_id = f.fid
-    LEFT JOIN {media__field_media_file} mf ON field_media_file_target_id = f.fid
-    LEFT JOIN {media__field_media_image} i ON field_media_image_target_id = f.fid
-    LEFT JOIN {media__field_media_video_file} v ON field_media_video_file_target_id = f.fid
-    INNER JOIN {media__field_media_of} m ON
-      m.entity_id = a.entity_id OR
-      m.entity_id = d.entity_id OR
-      m.entity_id = mf.entity_id OR
-      m.entity_id = i.entity_id OR
-      m.entity_id = v.entity_id
-    LEFT JOIN {node__field_edtf_date_embargo} e ON e.entity_id = field_media_of_target_id AND field_edtf_date_embargo_value > NOW()
-    WHERE uri = :uri", [
-      ':uri' => $uri,
-    ])->fetchAllKeyed();
-  $access = FALSE;
-  foreach ($nodes as $nid => $embargoed) {
-    if ($embargoed) {
-      return -1;
-    }
-    $node = Node::load($nid);
-    if ($node && $node->access()) {
-      $access = TRUE;
-    }
-  }
-  if ($access) {
-    $ext = substr($uri, -4);
-    if ($ext == '.pdf') {
-      return ['Content-Type' => 'application/pdf'];
-    }
-    elseif ($ext == '.jp2') {
-      return ['Content-Type' => 'image/jp2'];
-    }
-    return 1;
-  }
-
-  return NULL;
-}
-
-/**
  * Implements hook_user_login().
  */
 function lehigh_islandora_user_login($account) {
@@ -763,7 +960,7 @@ function lehigh_islandora_user_login($account) {
 function lehigh_islandora_user_logout($account) {
   $cookie_name = 'DrupalAuth';
   setcookie($cookie_name, '', time() - 3600, '/');
-  unset($_COOKIE[$cookie_name]);
+  \Drupal::request()->cookies->remove($cookie_name);
 }
 
 /**
@@ -776,4 +973,384 @@ function lehigh_islandora_get_vector_data(string $sentence) : string {
   ]);
 
   return $response->getBody()->getContents();
+}
+
+/**
+ * Given a fedora URI, get the path on disk.
+ */
+function lehigh_islandora_fcrepo_realpath($uri) {
+  $fedora_id = str_replace('fedora://', 'info:fedora/', $uri);
+  $ocfl_dir = lehigh_islandora_get_ocfl_dir($fedora_id);
+  $inventory = $ocfl_dir . '/extensions/0005-mutable-head/head/inventory.json';
+  if (!file_exists($inventory)) {
+    return "";
+  }
+
+  $inventory_json = file_get_contents($inventory);
+  $inventory = json_decode($inventory_json, TRUE);
+  $head = $inventory['head'];
+  $state = $inventory['versions'][$head]['state'];
+  $manifest = $inventory['manifest'];
+
+  $components = explode('/', $uri);
+  $filename = array_pop($components);
+  foreach ($state as $digest => $files) {
+    if (!in_array($filename, $files)) {
+      continue;
+    }
+    if (empty($manifest[$digest][0])) {
+      continue;
+    }
+    return $ocfl_dir . '/' . $manifest[$digest][0];
+  }
+
+  return "";
+}
+
+/**
+ * Check if a node is locally restricted.
+ */
+function lehigh_islandora_node_is_locally_restricted($node) {
+  $depth = 0;
+  while ($depth < 20) {
+    if (is_object($node) &&
+      $node->hasField('field_local_restriction') &&
+      $node->field_local_restriction->value) {
+      return TRUE;
+    }
+    // Avoid circular references causing infinite loops.
+    ++$depth;
+
+    // @todo use recursion for multi-valued field_member_of
+    // right now that isn't a thing here at Lehigh.
+    if ($node->hasField('field_member_of') && !$node->field_member_of->isEmpty()) {
+      $node = $node->field_member_of->entity;
+    }
+    else {
+      break;
+    }
+  }
+
+  return FALSE;
+}
+
+/**
+ * Check if any parent node disables PDF generation.
+ */
+function lehigh_islandora_node_has_parent_generate_pdf_disabled($node) {
+  $depth = 0;
+  while ($depth < 20) {
+    if (!is_object($node) ||
+      !$node->hasField('field_member_of') ||
+      $node->field_member_of->isEmpty() ||
+      is_null($node->field_member_of->entity)) {
+      break;
+    }
+
+    $node = $node->field_member_of->entity;
+    if ($node->hasField('field_generate_pdf') &&
+      !$node->field_generate_pdf->isEmpty() &&
+      !$node->field_generate_pdf->value) {
+      return TRUE;
+    }
+
+    // Avoid circular references causing infinite loops.
+    ++$depth;
+  }
+
+  return FALSE;
+}
+
+/**
+ * Get all descendant item node IDs for a parent node.
+ */
+function lehigh_islandora_get_descendant_item_nids($nid) {
+  $query = "WITH RECURSIVE hierarchy AS (
+    SELECT
+        entity_id,
+        field_member_of_target_id,
+        0 AS depth
+    FROM node__field_member_of
+    WHERE field_member_of_target_id = :nid
+    UNION ALL
+    SELECT
+        child.entity_id,
+        child.field_member_of_target_id,
+        parent.depth + 1
+    FROM node__field_member_of AS child
+    INNER JOIN hierarchy AS parent
+        ON child.field_member_of_target_id = parent.entity_id
+  )
+  SELECT entity_id
+  FROM hierarchy
+  ORDER BY depth, entity_id";
+
+  return \Drupal::database()->query($query, [':nid' => $nid])->fetchCol();
+}
+
+/**
+ * Implements hook_file_download().
+ */
+function lehigh_islandora_file_download($uri) {
+  $admin = \Drupal::currentUser()->hasPermission('administer media');
+  $anon = \Drupal::currentUser()->isAnonymous();
+
+  // We store HLS files in private://derivatives/hls/node/{nid}/{mid}.m3u8
+  // and we do not create file/media entities for ts files
+  // so map the ts files to their parent m3u8 file for access lookups.
+  $extension = pathinfo($uri, PATHINFO_EXTENSION);
+
+  $cache = \Drupal::cache();
+  $cache_key = "islandora_hls_" . md5($uri);
+  if ($extension == 'ts') {
+    $dir = dirname($uri);
+    $uri = \Drupal::database()->query("SELECT uri FROM {file_managed} WHERE uri LIKE :uri", [
+      ':uri' => $dir . '%.m3u8',
+    ])->fetchField();
+    if ($uri && $anon) {
+      $cache_key = "islandora_hls_" . md5($uri);
+      $c = $cache->get($cache_key);
+      if ($c && !empty($c->data)) {
+        return $c->data;
+      }
+      $cache->set($cache_key, -1);
+    }
+  }
+
+  $nids = \Drupal::database()->query("SELECT field_media_of_target_id
+    FROM {file_managed} f
+    LEFT JOIN {media__field_media_audio_file} a ON field_media_audio_file_target_id = f.fid
+    LEFT JOIN {media__field_media_document} d ON field_media_document_target_id = f.fid
+    LEFT JOIN {media__field_media_file} mf ON field_media_file_target_id = f.fid
+    LEFT JOIN {media__field_media_image} i ON field_media_image_target_id = f.fid
+    LEFT JOIN {media__field_media_video_file} v ON field_media_video_file_target_id = f.fid
+    INNER JOIN {media__field_media_of} m ON
+      m.entity_id = a.entity_id OR
+      m.entity_id = d.entity_id OR
+      m.entity_id = mf.entity_id OR
+      m.entity_id = i.entity_id OR
+      m.entity_id = v.entity_id
+    WHERE uri = :uri", [
+      ':uri' => $uri,
+    ])->fetchCol();
+  $access = TRUE;
+  foreach ($nids as $nid) {
+    $node = Node::load($nid);
+    if (!$node) {
+      \Drupal::logger('lehigh_islandora')->notice('Bad field_media_of for nid=@nid uri=@uri', [
+        '@nid' => $nid,
+        '@uri' => $uri,
+      ]);
+      continue;
+    }
+
+    if (!$admin && lehigh_embargo_node_is_embargoed($node)) {
+      return -1;
+    }
+
+    if (lehigh_islandora_node_is_locally_restricted($node) &&
+      !lehigh_islandora_on_campus()) {
+      // @todo check user field on node if current user is granted access
+      return -1;
+    }
+
+    if (!$node->access()) {
+      $access = FALSE;
+    }
+  }
+
+  if (!$access) {
+    return NULL;
+  }
+
+  if ($extension == 'tif') {
+    $extension = 'tiff';
+  }
+
+  if ($extension == 'jp2' || $extension == 'tiff') {
+    return [
+      'Content-Type' => 'image/' . $extension,
+    ];
+  }
+
+  // This TS file is not embargoed or locally restricted
+  // and none of the nodes it's a media of are unpublished
+  // so it's up to this logic to grant access
+  // since we are not creating media/files for these file types.
+  if ($extension == 'ts') {
+    if ($anon) {
+      $cache->set($cache_key, [
+        'Content-Type' => 'video/mp2t',
+      ]);
+    }
+    return [
+      'Content-Type' => 'video/mp2t',
+    ];
+  }
+
+  // Make sure OCR is viewable for published node/media.
+  // media and parent node are published. Embargo and local restriction checks
+  // have already run above against the related node(s).
+  $scheme = StreamWrapperManager::getScheme($uri);
+  if ($scheme == 'private') {
+    $allowed_media_use_tids = [
+      lehigh_islandora_get_tid_by_name('Extracted Text', 'islandora_media_use'),
+    ];
+    $file = \Drupal::database()->query('SELECT f.filemime FROM file_managed f
+      INNER JOIN media__field_media_file mf ON field_media_file_target_id = f.fid
+      INNER JOIN media__field_media_use mu ON mu.entity_id = mf.entity_id
+      INNER JOIN media__field_media_of mo ON mo.entity_id = mf.entity_id
+      INNER JOIN media_field_data m ON m.mid = mf.entity_id
+      INNER JOIN node_field_data n ON n.nid = field_media_of_target_id
+      WHERE m.status = 1
+        AND n.status = 1
+        AND field_media_use_target_id IN (:tids[])
+        AND uri = :uri', [
+          ':tids[]' => $allowed_media_use_tids,
+          ':uri' => $uri,
+        ])->fetchAssoc();
+    if ($file) {
+      return [
+        'Content-Type' => $file['filemime'] ?: 'application/octet-stream',
+      ];
+    }
+  }
+
+  return NULL;
+}
+
+/**
+ * Helper function to login as a user.
+ */
+function lehigh_islandora_cron_account_switcher($userid = 21) {
+  $account = User::load($userid);
+  $accountSwitcher = Drupal::service('account_switcher');
+  $userSession = new UserSession([
+    'uid'   => $account->id(),
+    'name'  => $account->getDisplayName(),
+    'roles' => $account->getRoles(),
+  ]);
+  $accountSwitcher->switchTo($userSession);
+}
+
+/**
+ * Get activemq queue depth for all queues or a specific queue.
+ */
+function lehigh_islandora_get_queue_depth($name = "*") {
+  $queues = [];
+  $pass = file_get_contents("/run/secrets/ACTIVEMQ_WEB_ADMIN_PASSWORD");
+  $client = new Client([
+    'base_uri' => 'http://activemq:8161',
+    'auth' => ['admin', $pass],
+  ]);
+
+  try {
+    $response = $client->get('/api/jolokia/search/org.apache.activemq:type=Broker,brokerName=localhost,destinationType=Queue,destinationName=' . $name);
+    $searchData = json_decode($response->getBody()->getContents(), TRUE);
+    $mbeans = $searchData['value'] ?? [];
+    foreach ($mbeans as $mbean) {
+      $readResponse = $client->get('/api/jolokia/read/' . urlencode($mbean));
+      $readData = json_decode($readResponse->getBody()->getContents(), TRUE);
+
+      $queueName = explode('destinationName=', $mbean)[1];
+      $queueName = explode(',', $queueName)[0];
+      $queues[$queueName] = $readData['value']['QueueSize'] ?? NULL;
+    }
+  }
+  catch (RequestException $e) {
+    \Drupal::logger('lehigh_islandora')->error("HTTP Request failed: @err", ['@err' => $e->getMessage()]);
+  }
+
+  return $queues;
+}
+
+/**
+ * Check if request is coming from on-campus.
+ */
+function lehigh_islandora_on_campus() {
+  // Guest network IPs.
+  static $allowed_ips = [
+    '4.59.138.56' => TRUE,
+    '4.59.138.57' => TRUE,
+    '4.59.138.58' => TRUE,
+    '4.59.138.59' => TRUE,
+    '4.59.138.60' => TRUE,
+    '4.59.138.61' => TRUE,
+    '4.59.138.62' => TRUE,
+    '4.59.138.63' => TRUE,
+    '162.223.16.248' => TRUE,
+    '162.223.16.249' => TRUE,
+    '162.223.16.250' => TRUE,
+    '162.223.16.251' => TRUE,
+    '162.223.16.252' => TRUE,
+    '162.223.16.253' => TRUE,
+    '162.223.16.254' => TRUE,
+    '162.223.16.255' => TRUE,
+    '208.220.178.48' => TRUE,
+    '208.220.178.49' => TRUE,
+    '208.220.178.50' => TRUE,
+    '208.220.178.51' => TRUE,
+    '208.220.178.52' => TRUE,
+    '208.220.178.53' => TRUE,
+    '208.220.178.54' => TRUE,
+    '208.220.178.55' => TRUE,
+    '208.220.178.56' => TRUE,
+    '208.220.178.57' => TRUE,
+    '208.220.178.58' => TRUE,
+    '208.220.178.59' => TRUE,
+    '208.220.178.60' => TRUE,
+    '208.220.178.61' => TRUE,
+    '208.220.178.62' => TRUE,
+    '208.220.178.63' => TRUE,
+    '209.66.120.16' => TRUE,
+    '209.66.120.17' => TRUE,
+    '209.66.120.18' => TRUE,
+    '209.66.120.19' => TRUE,
+    '209.66.120.20' => TRUE,
+    '209.66.120.21' => TRUE,
+    '209.66.120.22' => TRUE,
+    '209.66.120.23' => TRUE,
+    '209.66.120.24' => TRUE,
+    '209.66.120.25' => TRUE,
+    '209.66.120.26' => TRUE,
+    '209.66.120.27' => TRUE,
+    '209.66.120.28' => TRUE,
+    '209.66.120.29' => TRUE,
+    '209.66.120.30' => TRUE,
+    '209.66.120.31' => TRUE,
+  ];
+
+  $request = \Drupal::request();
+  $account = \Drupal::currentUser();
+  $ip = $request->getClientIp();
+
+  return $account->hasPermission('administer media')
+    || str_starts_with($ip, '128.180.')
+    || isset($allowed_ips[$ip]);
+}
+
+/**
+ * Implements hook_preprocess_mirador().
+ */
+function lehigh_islandora_preprocess_mirador(array &$variables): void {
+  if (isset($variables['window_config']['textOverlay'])) {
+    $selector = '#' . $variables['mirador_view_id'];
+    $viewer = &$variables['#attached']['drupalSettings']['mirador']['viewers'][$selector];
+    $viewer['windows'][0]['allowClose'] = FALSE;
+    $viewer['windows'][0]['allowFullscreen'] = TRUE;
+    $viewer['workspaceControlPanel']['enabled'] = FALSE;
+    $viewer['workspace']['showZoomControls'] = TRUE;
+    $viewer['themes']['light']['palette']['primary']['main'] = '#502d0e';
+    $viewer['themes']['light']['palette']['secondary']['main'] = '#12354c';
+  }
+  // Mirador's canvas selection belongs to the individual window configuration.
+  if (!empty($variables['window_config']['canvasId'])) {
+    $selector = '#' . $variables['mirador_view_id'];
+    $variables['#attached']['drupalSettings']['mirador']['viewers'][$selector]['windows'][0]['canvasId'] = $variables['window_config']['canvasId'];
+  }
+  // Apply the source browser override after the global plugin configuration.
+  if (isset($variables['window_config']['textOverlay'])) {
+    $selector = '#' . $variables['mirador_view_id'];
+    $variables['#attached']['drupalSettings']['mirador']['viewers'][$selector]['windows'][0]['textOverlay'] = $variables['window_config']['textOverlay'];
+  }
 }

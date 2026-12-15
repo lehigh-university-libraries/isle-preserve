@@ -8,7 +8,7 @@ spec:
     app: islandora-hls
   ports:
     - protocol: TCP
-      port: 8085
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,20 +27,24 @@ spec:
     spec:
       containers:
         - name: scyllaridae-hls
-          image: lehighlts/scyllaridae-hls:main@sha256:8e081284050054a0198fecbc44e75aae373b4ce2f6a2eaa6b4bd8f23f00d6fc4
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-hls:main@sha256:82179e5d80b1d661540e3bb9a14801de0a0b5a4203d6435ebd8e8e267cced01c
           imagePullPolicy: IfNotPresent
           env:
-          - name: "JWKS_URI"
-            value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: "JWKS_URI"
+              value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "512Mi"
+              memory: "4Gi"
               cpu: "250m"
             limits:
               memory: "4Gi"
           ports:
-            - hostPort: 8085
-              containerPort: 8080
+            - containerPort: 8080
           readinessProbe:
             httpGet:
               path: /healthcheck

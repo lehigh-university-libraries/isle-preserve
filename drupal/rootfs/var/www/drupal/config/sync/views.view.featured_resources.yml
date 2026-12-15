@@ -8,9 +8,7 @@ dependencies:
     - node.type.page
   module:
     - node
-    - stop14_tools
     - user
-    - views_infinite_scroll
 id: featured_resources
 label: 'Featured Resources'
 module: views
@@ -75,27 +73,10 @@ display:
           separator: ', '
           field_api_classes: false
       pager:
-        type: infinite_scroll
+        type: some
         options:
           offset: 0
-          items_per_page: 3
-          total_pages: null
-          id: 0
-          tags:
-            next: 'Next ›'
-            previous: '‹ Previous'
-          expose:
-            items_per_page: false
-            items_per_page_label: 'Items per page'
-            items_per_page_options: '5, 10, 25, 50'
-            items_per_page_options_all: false
-            items_per_page_options_all_label: '- All -'
-            offset: false
-            offset_label: Offset
-          views_infinite_scroll:
-            button_text: 'See more resources'
-            automatically_load_content: false
-            initially_load_all_pages: false
+          items_per_page: 4
       exposed_form:
         type: basic
         options:
@@ -243,7 +224,16 @@ display:
             default_group_multiple: {  }
             group_items: {  }
       style:
-        type: themed_grid
+        type: grid
+        options:
+          uses_fields: false
+          columns: 3
+          automatic_width: true
+          alignment: horizontal
+          row_class_custom: card-group
+          row_class_default: false
+          col_class_custom: card
+          col_class_default: false
       row:
         type: 'entity:node'
         options:
@@ -259,6 +249,9 @@ display:
           query_tags: {  }
       relationships: {  }
       use_ajax: true
+      use_more: false
+      use_more_always: false
+      use_more_text: 'See more resources'
       header: {  }
       footer: {  }
       display_extenders: {  }
@@ -267,7 +260,6 @@ display:
       contexts:
         - 'languages:language_content'
         - 'languages:language_interface'
-        - url.query_args
         - 'user.node_grants:view'
         - user.permissions
       tags: {  }
@@ -289,7 +281,6 @@ display:
       contexts:
         - 'languages:language_content'
         - 'languages:language_interface'
-        - url.query_args
         - 'user.node_grants:view'
         - user.permissions
       tags: {  }

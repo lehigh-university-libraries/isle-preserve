@@ -7,8 +7,6 @@ if (PHP_SAPI === 'cli') {
   ini_set('memory_limit', '-1');
 }
 
-$settings['state_cache'] = TRUE;
-
 // Required when running Drupal behind a reverse proxy.
 $settings['reverse_proxy'] = TRUE;
 $settings['reverse_proxy_addresses'] = [
@@ -17,7 +15,7 @@ $settings['reverse_proxy_addresses'] = [
   '172.0.0.0/8'
 ];
 
-$settings['reverse_proxy_trusted_headers'] = \Symfony\Component\HttpFoundation\Request::HEADER_X_FORWARDED_FOR | 
+$settings['reverse_proxy_trusted_headers'] = \Symfony\Component\HttpFoundation\Request::HEADER_X_FORWARDED_FOR |
 \Symfony\Component\HttpFoundation\Request::HEADER_X_FORWARDED_PROTO | \Symfony\Component\HttpFoundation\Request::HEADER_X_FORWARDED_PORT;
 
 /**
@@ -33,7 +31,7 @@ $settings['reverse_proxy_trusted_headers'] = \Symfony\Component\HttpFoundation\R
  * See https://www.drupal.org/documentation/modules/file for more information
  * about securing private files.
  */
-$settings['file_private_path'] = '/var/www/drupal/private/';
+$settings['file_private_path'] = '/var/www/drupal/private';
 $settings['file_assets_path'] = 'sites/default/files';
 
 // Shared configuration, config_split is used for any site specific differences.
@@ -53,20 +51,28 @@ $config['search_api.server.default_solr_server']['backend_config']['connector_co
 $config['search_api.server.default_solr_server']['backend_config']['connector_config']['port'] = getenv('DRUPAL_DEFAULT_SOLR_PORT');
 $config['search_api.server.default_solr_server']['backend_config']['connector_config']['core'] = getenv('DRUPAL_DEFAULT_SOLR_CORE');
 $config['islandora_repository_reports_activemq.settings']['islandora_repository_reports_activemq_admin_password'] = getenv('ACTIVEMQ_WEB_ADMIN_PASSWORD');
-
+$config['geolocation_google_maps.settings']['google_map_api_key'] = getenv('GOOGLE_MAPS_API_KEY');
 $config['turnstile.settings']['site_key'] = getenv("TURNSTILE_SITE_KEY");
 $config['turnstile.settings']['secret_key'] = getenv("TURNSTILE_SECRET_KEY");
-
-// Others are hardcoded.
-$config['key.key.islandora_rsa_key']['key_provider_settings']['file_location'] = '/opt/keys/jwt/private.key';
-// Some settings are derived from environment variables.
 $settings['hash_salt'] = getenv('DRUPAL_DEFAULT_SALT');
 $settings['trusted_host_patterns'] = [
-  0 => getenv('DRUPAL_DEFAULT_SITE_URL'),
+  getenv('DRUPAL_DEFAULT_SITE_URL'),
   'drupal',
+  'drupal-lehigh',
   'islandora-prod.lib.lehigh.edu',
   'islandora-test.lib.lehigh.edu',
 ];
+
+// Scribe credentials stay in Docker secrets rather than configuration sync.
+if (getenv('SCRIBE_API_URL')) {
+  $settings['islandora_scribe'] = [
+    'base_url' => getenv('SCRIBE_API_URL'),
+    'workspace_id' => (int) getenv('SCRIBE_WORKSPACE_ID'),
+    'api_key' => is_readable('/run/secrets/SCRIBE_READ_API_KEY') ? trim(file_get_contents('/run/secrets/SCRIBE_READ_API_KEY')) : '',
+    'webhook_secret' => is_readable('/run/secrets/SCRIBE_WEBHOOK_SECRET') ? file_get_contents('/run/secrets/SCRIBE_WEBHOOK_SECRET') : '',
+    'correlation_secret' => is_readable('/run/secrets/SCRIBE_CORRELATION_SECRET') ? file_get_contents('/run/secrets/SCRIBE_CORRELATION_SECRET') : '',
+  ];
+}
 
 // Database settings are also derived from environment variables.
 $databases['default']['default'] = [
@@ -80,6 +86,8 @@ $databases['default']['default'] = [
   'namespace' => 'Drupal\\Core\\Database\\Driver\\mysql',
 ];
 
+$config['key.key.islandora_rsa_key']['key_provider_settings']['file_location'] = '/opt/keys/jwt/private.key';
+
 // Flysystem
 $settings['flysystem']['fedora']['driver'] = 'fedora';
 $settings['flysystem']['fedora']['config']['root'] = getenv('DRUPAL_DEFAULT_FCREPO_URL');
@@ -92,6 +100,7 @@ foreach ($envs as $env) {
     'config' => [
       'bucket' => 'lehigh-preserve-isle-' . $env . '-uploads',
       'projectId' => 'lehigh-preserve-isle',
+      'public' => TRUE,
     ]
   ];
 }

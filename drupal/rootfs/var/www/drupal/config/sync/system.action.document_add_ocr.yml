@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_fits
 id: document_add_ocr
-label: 'Digital Document - add OCR to PDF'
+label: 'Digital Document - Add OCR to PDF (tesseract/print)'
 type: node
 plugin: generate_fits_derivative
 configuration:

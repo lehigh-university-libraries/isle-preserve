@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_hocr
 id: generate_hocr_from_an_image
-label: 'Generate hOCR using tesseract'
+label: 'Image - Generate hOCR (tesseract/print)'
 type: node
 plugin: generate_hocr_derivative
 configuration:

@@ -54,6 +54,8 @@ class PagedContentAggregatedPdfTest extends DerivativeTestBase {
         'uri' => "public://tests/$children.tiff",
         'filename' => "$children.tiff",
         'filemime' => 'image/tiff',
+        'uid' => 1,
+        'status' => 1,
       ]);
       $file->save();
       $this->markEntityForCleanup($file);
@@ -69,8 +71,16 @@ class PagedContentAggregatedPdfTest extends DerivativeTestBase {
       ]);
     }
 
+    // Give derivatives time to process.
+    sleep(30);
+
     $pdfCreated = FALSE;
-    foreach (range(0, 20) as $i) {
+    foreach (range(0, 30) as $i) {
+      // Run cron to emit our event from the queue.
+      if ($i % 10 == 0) {
+        \Drupal::service('cron')->run();
+      }
+
       $mid = \Drupal::database()->query('SELECT m.entity_id
         FROM media__field_media_of m
         INNER JOIN media__field_media_use mu ON mu.entity_id = m.entity_id
@@ -89,6 +99,44 @@ class PagedContentAggregatedPdfTest extends DerivativeTestBase {
       sleep(5);
     }
     $this->assertTrue($pdfCreated, 'PDF was created');
+
+    $this->drupalGet("/node/" . $parent->id() . "/book-manifest");
+    $this->assertSession()->statusCodeEquals(200);
+    $content = $this->getSession()->getPage()->getContent();
+    $json = json_decode($content, TRUE);
+    $this->assertNotNull($json);
+    $this->assertEquals(JSON_ERROR_NONE, json_last_error());
+
+    $this->assertCount(count($nids) - 1, $json['sequences'][0]['canvases']);
+    foreach ($json['sequences'][0]['canvases'] as $canvas) {
+      $this->assertGreaterThan(0, $canvas['width']);
+      $this->assertGreaterThan(0, $canvas['height']);
+    }
+
+    // TIFF service file dimensions are read directly from the file by the
+    // IIIF manifest builder and are not necessarily persisted to field_width.
+    $sql = "SELECT f.uri
+      FROM media_field_data m
+      INNER JOIN media__field_media_of mo ON m.mid = mo.entity_id
+      INNER JOIN media__field_media_use mu ON m.mid = mu.entity_id
+      INNER JOIN media__field_media_file mf ON m.mid = mf.entity_id
+      INNER JOIN file_managed f ON f.fid = field_media_file_target_id
+      WHERE mu.field_media_use_target_id = :tid
+        AND field_media_of_target_id IN (:nids[])";
+    $results = \Drupal::database()->query($sql, [
+      ':nids[]' => $nids,
+      ':tid' => lehigh_islandora_get_tid_by_name('Service File', 'islandora_media_use'),
+    ]);
+    $count = 0;
+    foreach ($results as $row) {
+      $uri = $row->uri;
+      $file_path = \Drupal::service('file_system')->realpath($uri);
+      $this->assertFileExists($file_path);
+      $this->assertNotFalse(getimagesize($file_path), "Unable to read image dimensions for {$uri}.");
+      ++$count;
+    }
+    $this->assertEquals(count($nids) - 1, $count, "Expected the same number of service files as children nodes.");
+
     $ignoreTids = [
       lehigh_islandora_get_tid_by_name('Original File', 'islandora_media_use'),
     ];

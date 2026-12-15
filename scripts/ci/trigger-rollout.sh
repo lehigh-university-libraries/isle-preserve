@@ -2,18 +2,7 @@
 
 set -eou pipefail
 
-echo "Fetching GitHub OIDC token"
-TOKEN=$(curl -s \
-    -H "Accept: application/json; api-version=2.0" \
-    -H "Content-Type: application/json" -d "{}"  \
-    -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-    "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')
-
-# add some buffer to avoid iat issues
-sleep 5
-
 echo "Triggering rollout via $ROLLOUT_URL"
-echo "${TOKEN}" | jq -rR 'split(".") | .[1] | @base64d | fromjson | .aud'
 
 PAYLOAD=$(cat <<EOF
 {
@@ -25,17 +14,28 @@ EOF
 
 COUNT=0
 while true; do
-  STATUS=$(curl -sk \
-    --max-time 900 \
+  # Deployment and backoff can outlive GitHub's short-lived OIDC token.
+  echo "Fetching GitHub OIDC token"
+  TOKEN=$(curl -fsS \
+    -H "Accept: application/json; api-version=2.0" \
+    -H "Content-Type: application/json" -d "{}" \
+    -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')
+
+  # Add some buffer to avoid iat issues.
+  sleep 5
+
+  STATUS=$(curl -sSk \
+    --max-time 300 \
     -w '%{http_code}' \
     -o /dev/null  \
     -d "$PAYLOAD" \
     -H "Authorization: bearer ${TOKEN}" \
     -H "X-Forwarded-For: 128.180.2.69" \
-    "${ROLLOUT_URL}")
+    "${ROLLOUT_URL}") || STATUS=000
 
   echo "Received $STATUS"
-  if [ ${STATUS} = 200 ]; then
+  if [ "$STATUS" = 200 ]; then
     echo "Rollout complete"
     exit 0
   fi
@@ -45,7 +45,7 @@ while true; do
     break
   fi
 
-  SLEEP_INTERVAL=$(( 60 * COUNT ))
+  SLEEP_INTERVAL=$(( 10 * COUNT ))
   echo "trying again in ${SLEEP_INTERVAL}s"
   sleep "${SLEEP_INTERVAL}"
 done

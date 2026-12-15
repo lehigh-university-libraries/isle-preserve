@@ -12,7 +12,6 @@ module:
   block: 0
   block_content: 0
   breakpoint: 0
-  bulk_update_fields: 0
   captcha: 0
   ckeditor5: 0
   config: 0
@@ -24,6 +23,7 @@ module:
   controlled_access_terms: 0
   controlled_access_terms_defaults: 0
   crop: 0
+  crosswalk: 0
   csp: 0
   csv_serialization: 0
   ctools: 0
@@ -32,8 +32,6 @@ module:
   datetime: 0
   dblog: 0
   diff: 0
-  drupal_slider: 0
-  dynamic_page_cache: 0
   editor: 0
   entity: 0
   entity_browser: 0
@@ -50,7 +48,6 @@ module:
   field_group: 0
   field_group_migrate: 0
   field_permissions: 0
-  field_report: 0
   field_ui: 0
   file: 0
   file_download_link: 0
@@ -63,7 +60,10 @@ module:
   flysystem_gcs_cors: 0
   focal_point: 0
   form_mode_control: 0
+  geoip: 0
+  geoip_autoupdate: 0
   geolocation: 0
+  geolocation_google_maps: 0
   google_tag: 0
   hal: 0
   help: 0
@@ -71,6 +71,7 @@ module:
   image: 0
   inline_entity_form: 0
   islandora: 0
+  islandora_access: 0
   islandora_audio: 0
   islandora_breadcrumbs: 0
   islandora_collection_tabs: 0
@@ -82,16 +83,16 @@ module:
   islandora_iiif_hocr: 0
   islandora_image: 0
   islandora_jwks: 0
+  islandora_microservice_rewrite: 0
   islandora_mirador: 0
-  islandora_repository_reports: 0
-  islandora_repository_reports_activemq: 0
-  islandora_repository_reports_vocab: 0
   islandora_rights_statements: 0
+  islandora_scribe: 0
   islandora_text_extraction: 0
   islandora_text_extraction_defaults: 0
   islandora_video: 0
   islandora_vtt: 0
   islandora_workbench_integration: 0
+  isle_slo: 0
   jquery_ui: 0
   jquery_ui_autocomplete: 0
   jquery_ui_datepicker: 0
@@ -106,10 +107,12 @@ module:
   ldap_query: 0
   ldap_servers: 0
   ldap_user: 0
+  lehigh_analytics: 0
+  lehigh_embargo: 0
+  lehigh_iiip: 0
   lehigh_islandora: 0
   libraries: 0
   link: 0
-  masonry: 0
   mathjax: 0
   media: 0
   media_library: 0
@@ -173,7 +176,6 @@ module:
   lehigh_site_support: 1
   pathauto: 1
   xmlsitemap: 1
-  masonry_views: 2
   content_translation: 10
   externalauth: 10
   views: 10
@@ -183,5 +185,4 @@ theme:
   olivero: 0
   claro: 0
   lehigh: 0
-  seven: 0
 profile: minimal

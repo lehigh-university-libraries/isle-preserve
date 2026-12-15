@@ -8,7 +8,7 @@ spec:
     app: islandora-ffmpeg
   ports:
     - protocol: TCP
-      port: 8086
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,20 +27,24 @@ spec:
     spec:
       containers:
         - name: scyllaridae-ffmpeg
-          image: lehighlts/scyllaridae-ffmpeg:main@sha256:08b6b1721b0aba10ce610578537d81d8b022d35a9b790b20cc9318eb49ee8e3e
+          image: islandora/homarus:7.1.3@sha256:b2f16b62c0a66dff84e882cc873e2086f509ebaf42b19eecfc2c515f2a856d5c
           imagePullPolicy: IfNotPresent
           env:
-          - name: "JWKS_URI"
-            value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: "JWKS_URI"
+              value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "128Mi"
+              memory: "16Gi"
               cpu: "500m"
             limits:
-              memory: "4Gi"
+              memory: "16Gi"
           ports:
-            - hostPort: 8086
-              containerPort: 8080
+            - containerPort: 8080
           readinessProbe:
             httpGet:
               path: /healthcheck

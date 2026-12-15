@@ -8,7 +8,7 @@ spec:
     app: islandora-cleanpdf
   ports:
     - protocol: TCP
-      port: 8081
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,20 +27,24 @@ spec:
     spec:
       containers:
         - name: scyllaridae-cleanpdf
-          image: lehighlts/scyllaridae-cleanpdf:main@sha256:cc5f107d0d1c2ea516ff875cca3d3fb0c46529726923ecb57a0e5ebf8286dc56
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-cleanpdf:main@sha256:e101598f89f6df95a08d4a30d4f4ed3a38937e0c553674ea0af2f62421039416
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "128Mi"
+              memory: "1Gi"
               cpu: "500m"
             limits:
               memory: "1Gi"
           ports:
             - containerPort: 8080
-              hostPort: 8081
           readinessProbe:
             httpGet:
               path: /healthcheck

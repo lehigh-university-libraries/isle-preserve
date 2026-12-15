@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_image
 id: generate_thumbnail_from_service_file
-label: 'Service File - Generate a thumbnail from service file'
+label: 'Image - Generate a thumbnail from a service file'
 type: node
 plugin: generate_image_derivative
 configuration:

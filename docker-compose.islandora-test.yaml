@@ -1,15 +1,29 @@
+x-logging: &logging
+  driver: "json-file"
+  options:
+    max-size: "100m"
+    max-file: "3"
+
 services:
   drupal:
     volumes:
       - ./drupal/rootfs/var/www/drupal/config:/var/www/drupal/config:z,rw,${CONSISTENCY}
   fabricator:
+    environment:
+      FABRICATOR_DATA_MOUNT: /data
+      SHARED_SECRET: ${FABRICATOR_SHARED_SECRET}
+      FABRICATOR_DRUPAL_PASSWORD: ${FABRICATOR_DRUPAL_PASSWORD}
     volumes:
       - /mnt/islandora_staging:/data:r
       - /home/runner/etds:/home/runner/etds:r
-  mariadb:
-    image: mariadb:11.7.2-noble@sha256:310d29fbb58169dcddb384b0ff138edb081e2773d6e2eceb976b3668089f2f84
-    secrets:
-      - source: DB_ROOT_PASSWORD
-        target: MARIADB_ROOT_PASSWORD
-    healthcheck:
-      test: test /run/mysqld/mysqld.sock
+  github-actions-runner:
+    logging: *logging
+    image: ghcr.io/lehigh-university-libraries/actions-runner:main
+    environment:
+      GITHUB_RUNNER_TOKEN: ${GITHUB_RUNNER_TOKEN}
+      GITHUB_REPO: "https://github.com/lehigh-university-libraries/fabricator"
+      LABELS: workbench
+    volumes:
+      - actions-runner-data:/app:rw
+      - /mnt/islandora_staging:/mnt/islandora_staging:ro
+      - /home/runner:/home/runner:rw

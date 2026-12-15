@@ -7,6 +7,7 @@ dependencies:
     - field.field.node.islandora_object.field_abstract
     - field.field.node.islandora_object.field_access
     - field.field.node.islandora_object.field_add_coverpage
+    - field.field.node.islandora_object.field_administrator
     - field.field.node.islandora_object.field_affiliated_institution
     - field.field.node.islandora_object.field_alt_title
     - field.field.node.islandora_object.field_classification
@@ -41,8 +42,10 @@ dependencies:
     - field.field.node.islandora_object.field_file_uploads
     - field.field.node.islandora_object.field_frequency
     - field.field.node.islandora_object.field_full_title
+    - field.field.node.islandora_object.field_generate_pdf
     - field.field.node.islandora_object.field_genre
     - field.field.node.islandora_object.field_geographic_subject
+    - field.field.node.islandora_object.field_hide_downloads
     - field.field.node.islandora_object.field_hide_gscholar_metatags
     - field.field.node.islandora_object.field_hide_hocr
     - field.field.node.islandora_object.field_identifier
@@ -74,6 +77,7 @@ dependencies:
     - field.field.node.islandora_object.field_rights
     - field.field.node.islandora_object.field_self_submission_creator
     - field.field.node.islandora_object.field_site_disposition
+    - field.field.node.islandora_object.field_skip_merge_pdf
     - field.field.node.islandora_object.field_sort_by
     - field.field.node.islandora_object.field_source
     - field.field.node.islandora_object.field_subject
@@ -125,6 +129,7 @@ hidden:
   field_abstract: true
   field_access: true
   field_add_coverpage: true
+  field_administrator: true
   field_affiliated_institution: true
   field_alt_title: true
   field_classification: true
@@ -160,8 +165,10 @@ hidden:
   field_frequency: true
   field_full_title: true
   field_gemini_uri: true
+  field_generate_pdf: true
   field_genre: true
   field_geographic_subject: true
+  field_hide_downloads: true
   field_hide_gscholar_metatags: true
   field_hide_hocr: true
   field_identifier: true
@@ -192,6 +199,7 @@ hidden:
   field_rights: true
   field_self_submission_creator: true
   field_site_disposition: true
+  field_skip_merge_pdf: true
   field_sort_by: true
   field_source: true
   field_subject: true

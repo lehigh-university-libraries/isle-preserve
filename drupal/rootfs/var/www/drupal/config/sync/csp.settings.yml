@@ -13,6 +13,8 @@ report-only:
         - 'https://*.google-analytics.com'
         - 'https://*.analytics.google.com'
         - 'https://*.googletagmanager.com'
+        - 'https://cantaloupe.libops.io'
+        - 'https://maps.googleapis.com'
     font-src:
       base: self
       sources:
@@ -24,6 +26,10 @@ report-only:
         - 'https://*.google-analytics.com'
         - 'https://*.googletagmanager.com'
         - 'https://www.lehigh.edu'
+        - 'https://cantaloupe.libops.io'
+        - 'https://maps.googleapis.com'
+        - 'https://maps.gstatic.com'
+        - 'https://library.lehigh.edu'
     object-src:
       base: none
     script-src:
@@ -33,6 +39,7 @@ report-only:
         - 'https://*.googletagmanager.com'
         - 'https://www.lehigh.edu'
         - 'https://challenges.cloudflare.com'
+        - 'https://library.lehigh.edu'
     style-src:
       base: self
       flags:

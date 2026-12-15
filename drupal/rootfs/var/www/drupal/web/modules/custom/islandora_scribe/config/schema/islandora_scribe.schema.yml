@@ -1,0 +1,66 @@
+action.configuration.generate_scribe_hocr_derivative:
+  type: mapping
+  label: Scribe hOCR derivative
+  mapping:
+    queue:
+      type: string
+      label: Queue
+    event:
+      type: string
+      label: Event
+    source_term_uri:
+      type: string
+      label: Source media use
+    derivative_term_uri:
+      type: string
+      label: Derivative media use
+    mimetype:
+      type: string
+      label: MIME type
+    context_id:
+      type: integer
+      label: Scribe processing context ID
+    args:
+      type: string
+      label: Arguments
+    destination_media_type:
+      type: string
+      label: Destination media type
+    scheme:
+      type: string
+      label: File scheme
+    path:
+      type: string
+      label: Destination path
+
+action.configuration.generate_scribe_pdf_derivative:
+  type: action.configuration.generate_scribe_hocr_derivative
+  label: Scribe PDF derivative
+
+action.configuration.transcribe_scribe_paged_content:
+  type: mapping
+  label: Scribe paged-content transcription
+  mapping:
+    queue:
+      type: string
+      label: Queue
+    event:
+      type: string
+      label: Event
+    context_id:
+      type: integer
+      label: Scribe processing context ID
+
+action.configuration.attach_scribe_pdf:
+  type: mapping
+  label: Attach searchable PDF from Scribe
+  mapping:
+    queue:
+      type: string
+      label: Queue
+    event:
+      type: string
+      label: Event
+    context_id:
+      type: integer
+      label: Scribe processing context ID

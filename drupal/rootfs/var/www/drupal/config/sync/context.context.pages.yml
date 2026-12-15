@@ -20,6 +20,7 @@ conditions:
       media: '@islandora.media_route_context_provider:media'
     uri: 'http://id.loc.gov/ontologies/bibframe/part'
     logic: and
+    naive_references: 0
   media_has_term:
     id: media_has_term
     negate: false
@@ -27,6 +28,7 @@ conditions:
       media: '@islandora.media_route_context_provider:media'
     uri: 'http://pcdm.org/use#OriginalFile'
     logic: and
+    naive_references: 0
 reactions:
   derivative:
     id: derivative
@@ -34,6 +36,5 @@ reactions:
     actions:
       generate_a_jp2_service_file: generate_a_jp2_service_file
       generate_hocr_from_an_image: generate_hocr_from_an_image
-      get_ocr_from_image: get_ocr_from_image
       image_generate_a_thumbnail_from_an_original_file: image_generate_a_thumbnail_from_an_original_file
 weight: -7

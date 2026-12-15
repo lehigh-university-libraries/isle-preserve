@@ -7,7 +7,7 @@ dependencies:
 _core:
   default_config_hash: DwigXfPdx532Jo8glTH2t_c4Q1ae_WED-fPpdaLuvAk
 id: get_ocr_from_image
-label: 'Extract Text from Image or PDF'
+label: 'Extract Text from Image or PDF (tesseract)'
 type: node
 plugin: generate_ocr_derivative
 configuration:

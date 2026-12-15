@@ -1,0 +1,124 @@
+{% set selected = browser.selected_issue %}
+{% set page = selected.selected_page %}
+{% macro metadata(item) %}
+  {% if item.date %}<p><strong>Date:</strong> {{ item.date }}</p>{% endif %}
+  {% if item.description %}<p>{{ item.description }}</p>{% endif %}
+  {% if item.metadata %}<dl class="source-browser__metadata">{% for row in item.metadata %}<dt>{{ row.label }}</dt><dd>{% for value in row.values %}{% if value.url is defined %}<a href="{{ value.url }}">{{ value.label }}</a>{% else %}{{ value.label }}{% endif %}{{ not loop.last ? "; " }}{% endfor %}</dd>{% endfor %}</dl>{% endif %}
+{% endmacro %}
+<div class="source-browser" data-source-browser data-source-id="{{ browser.source.nid }}">
+  <div class="source-browser__loading" aria-hidden="true"><div class="source-browser__loading-panel"><span class="source-browser__spinner"></span><span>Loading collection and viewer…</span></div></div>
+  <form class="source-browser__toolbar" action="{{ browser.source.browse_url }}" method="get">
+    <div>
+      <label for="source-browser-source">Source</label>
+      <select id="source-browser-source" name="source" class="form-select" data-source-browser-source>
+        {% for source in browser.sources %}<option value="{{ source.nid }}"{{ source.active ? ' selected' }}>{{ source.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="source-browser-issue">Issue / volume / document</label>
+      <select id="source-browser-issue" name="issue" class="form-select" data-source-browser-issue>
+        {% for issue in browser.issues %}<option value="{{ issue.nid }}" data-url="{{ issue.url }}"{{ issue.active ? ' selected' }}>{{ issue.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="source-browser__search">
+      <label for="source-browser-search">Search</label>
+      <input id="source-browser-search" type="search" name="q" value="{{ browser.query }}" class="form-control" placeholder="Search text and metadata">
+    </div>
+    <div>
+      <label for="source-browser-scope">Search within</label>
+      <select id="source-browser-scope" name="scope" class="form-select"><option value="source"{{ browser.scope == 'source' ? ' selected' }}>{{ browser.source.title }}</option>{% if selected %}<option value="issue"{{ browser.scope == 'issue' ? ' selected' }}>{{ selected.label }}</option>{% endif %}</select>
+    </div>
+    <input type="hidden" name="tab" value="{{ browser.tab }}">
+    {% if page %}<input type="hidden" name="page" value="{{ page.nid }}">{% endif %}
+    <button class="btn btn-primary" type="submit">Browse / search</button>
+  </form>
+  <p class="source-browser__status" role="status" aria-live="polite" data-source-browser-status></p>
+  {% if browser.subcollections %}
+    <nav class="source-browser__subcollections" aria-label="Subcollections"><strong>Collections:</strong>
+      {% for collection in browser.subcollections %}<a href="{{ collection.url }}">{{ collection.title }}</a>{{ not loop.last ? ' · ' }}{% endfor %}
+    </nav>
+  {% endif %}
+  <div class="source-browser__layout">
+    <details class="source-browser__navigation" data-source-browser-navigation open>
+      <summary>Browse dates and documents ({{ browser.issues|length }})</summary>
+      <nav class="source-browser__dates" aria-label="Browse by date">
+        <h2>Dates and documents</h2>
+        {% for volume in browser.volumes %}
+          <details{{ volume.active ? ' open' }}>
+            <summary>{{ volume.label }} <span class="source-browser__count">({{ volume.issues|length }})</span></summary>
+            <ul>{% for issue in volume.issues %}<li><a href="{{ issue.url }}" data-source-browser-link{{ issue.active ? ' aria-current="page"' }}>{{ issue.label }}</a></li>{% endfor %}</ul>
+          </details>
+        {% else %}<p>No dated documents are available yet.</p>{% endfor %}
+      </nav>
+    </details>
+    <section class="source-browser__content" aria-label="Selected source content">
+      {% if browser.query %}
+        <section class="source-browser__results" aria-label="Search results">
+          <h2 data-source-browser-focus>Results for “{{ browser.query }}”</h2>
+          {% for result in browser.search_results %}
+            <article class="source-browser__row"><a href="{{ result.browser_url }}" data-source-browser-link>{{ result.title }}</a><p>{{ result.snippet|striptags }}</p><a href="{{ result.url }}">View in Islandora</a></article>
+          {% else %}<p>No matching items found.</p>{% endfor %}
+          <nav class="source-browser__neighbors" aria-label="Search result pages">
+            {% if browser.previous_results_url %}<a href="{{ browser.previous_results_url }}" data-source-browser-link>Previous results</a>{% endif %}
+            {% if browser.next_results_url %}<a href="{{ browser.next_results_url }}" data-source-browser-link>Next results</a>{% endif %}
+          </nav>
+          <p><a href="{{ browser.source.browse_url }}" data-source-browser-link>Clear search</a> · <a href="{{ path('view.browse.main', {'node': -1}, {'query': {'search_api_fulltext': browser.query}}) }}">Search all collections</a></p>
+        </section>
+      {% endif %}
+      {% if selected %}
+        <header class="source-browser__heading"><h2 data-source-browser-focus>{{ selected.heading }}</h2>{% if selected.date %}<p>{{ selected.date }}</p>{% endif %}</header>
+        <nav class="source-browser__neighbors" aria-label="Issues and volumes">
+          {% if selected.previous_issue %}<a href="{{ selected.previous_issue.url }}" data-source-browser-link>← Previous issue / volume</a>{% endif %}
+          {% if selected.next_issue %}<a href="{{ selected.next_issue.url }}" data-source-browser-link>Next issue / volume →</a>{% endif %}
+        </nav>
+        <nav class="source-browser__tabs" aria-label="Item views">
+          {% for key, label in {'pages': 'Pages', 'entries': 'Articles / entries', 'index': 'Subject index', 'transcription': 'Transcription', 'about': 'About'} %}
+            {% if browser.tabs[key] is defined %}
+            <a href="{{ browser.tabs[key] }}" data-source-browser-link{{ browser.tab == key ? ' aria-current="page"' }}>{{ label }}</a>
+            {% endif %}
+          {% endfor %}
+        </nav>
+        {% if selected.page_navigation %}
+          <form class="source-browser__page-controls" action="{{ browser.source.browse_url }}" method="get" data-source-browser-page-form>
+            <input type="hidden" name="source" value="{{ browser.source.nid }}"><input type="hidden" name="issue" value="{{ selected.nid }}"><input type="hidden" name="tab" value="{{ browser.tab }}"><input type="hidden" name="q" value="{{ browser.query }}"><input type="hidden" name="scope" value="{{ browser.scope }}">
+            <a href="{{ selected.previous_page.navigation_url|default('#') }}" data-source-browser-link data-page-previous aria-label="Previous page"{{ not selected.previous_page ? ' hidden' }}>← Previous page</a>
+            <div><label for="source-browser-page">Page</label><select id="source-browser-page" name="page" class="form-select" data-source-browser-page>{% for item in selected.page_navigation %}<option value="{{ item.nid }}" data-url="{{ item.navigation_url }}" data-canvas="{{ item.canvas|default('') }}" data-page-number="{{ item.page_number|default('') }}"{{ item.active ? ' selected' }}>{{ item.page_label ? 'Page ' ~ item.page_label ~ ' — ' : '' }}{{ item.title }}</option>{% endfor %}</select></div>
+            <noscript><button type="submit" class="btn btn-outline-primary">Go to page</button></noscript>
+            <a href="{{ selected.next_page.navigation_url|default('#') }}" data-source-browser-link data-page-next aria-label="Next page"{{ not selected.next_page ? ' hidden' }}>Next page →</a>
+          </form>
+        {% endif %}
+        {% if browser.tab == 'index' %}
+          <section aria-label="Subject index">
+            <nav class="source-browser__letters" aria-label="Index letters">{% for letter, url in browser.index_letters %}<a href="{{ url }}" data-source-browser-link{{ browser.letter == letter ? ' aria-current="page"' }}>{{ letter }}</a>{% endfor %}</nav>
+            {% for letter, terms in browser.index %}
+              {% if terms %}<h3>{{ letter }}</h3>{% endif %}
+              {% for term in terms %}<p class="source-browser__index-term"><span class="source-browser__index-heading">{{ term.title }}</span>{% for group in term.groups %} <a class="source-browser__index-volume" href="{{ group.browser_url }}" data-source-browser-link>[{{ group.label }}]</a>{% for hit in group.hits %} <a href="{{ hit.browser_url }}" data-source-browser-link>{{ hit.label }}</a>{{ not loop.last ? ',' }}{% endfor %}{{ not loop.last ? ';' }}{% endfor %}</p>{% endfor %}
+            {% else %}<p>No subject index metadata is available for this source yet.</p>{% endfor %}
+          </section>
+        {% elseif browser.tab == 'transcription' %}
+          <div data-source-browser-transcripts>{% for transcript in selected.transcriptions %}
+            <article>{% if transcript.unavailable %}<p>This transcription file is currently unavailable.</p>{% elseif transcript.is_pdf and transcript.file_url %}
+              <div class="source-browser__transcription-pdf">{{ transcript.pdf_viewer }}</div>
+              <p><a href="{{ transcript.file_url }}">Open or download the PDF transcription</a></p>
+            {% else %}<div class="source-browser__transcription">{{ transcript.text }}</div>{% endif %}{% if transcript.truncated %}<p>This preview is shortened. <a href="{{ transcript.file_url }}">Download the full transcription</a>.</p>{% endif %}</article>
+          {% else %}<p>No transcription is available for this page or document.</p>{% endfor %}</div>
+        {% elseif browser.tab == 'about' %}
+          {% if page %}<h3>Page-level description</h3>{{ _self.metadata(page) }}{% endif %}
+          <h3>Volume / document description</h3>{{ _self.metadata(selected) }}
+        {% elseif browser.tab == 'entries' %}
+          {% for item in selected.entries %}<article class="source-browser__row"><h3><a href="{{ item.browser_url }}" data-source-browser-link>{{ item.title }}</a></h3><p>{{ item.description }}</p><a href="{{ item.url }}">View entry in Islandora</a>{% for download in item.downloads %} · <a href="{{ download.url }}">{{ download.label }}</a>{% endfor %}</article>{% else %}<p>No articles or entries are available.</p>{% endfor %}
+        {% else %}
+          <section class="source-browser__viewer" aria-label="Page viewer">{% if selected_issue_viewer %}{{ selected_issue_viewer }}{% else %}<p>No viewer is available for this item. Use the Islandora links below for available images and files.</p>{% endif %}</section>
+          {% if selected.previous_pages_url or selected.next_pages_url %}<nav class="source-browser__neighbors" aria-label="Page list"><span>Pages {{ selected.page_range }}</span>{% if selected.previous_pages_url %}<a href="{{ selected.previous_pages_url }}" data-source-browser-link>Previous 25 pages</a>{% endif %}{% if selected.next_pages_url %}<a href="{{ selected.next_pages_url }}" data-source-browser-link>Next 25 pages</a>{% endif %}</nav>{% endif %}
+          {% for item in selected.pages %}
+            <article class="source-browser__row source-browser__page-row" data-page-id="{{ item.nid }}"{{ item.active ? ' aria-current="page"' }}>
+              <div><h3><a href="{{ item.browser_url }}" data-source-browser-link>{{ item.page_label ? 'Page ' ~ item.page_label ~ ' — ' : '' }}{{ item.title }}</a></h3><p>{{ item.description }}</p><a href="{{ item.transcription_url }}" data-source-browser-link>Read transcription</a> · <a href="{{ item.url }}">View in Islandora</a>{% for download in item.downloads %} · <a href="{{ download.url }}">{{ download.label }}</a>{% endfor %}</div>
+              {% if item.thumbnail %}<a href="{{ item.browser_url }}" data-source-browser-link tabindex="-1" aria-hidden="true"><img src="{{ item.thumbnail }}" alt="" loading="lazy"></a>{% endif %}
+            </article>
+          {% endfor %}
+        {% endif %}
+        <footer class="source-browser__downloads"><a href="{{ selected.url }}">View document in Islandora</a>{% if selected.downloads %}<details><summary>Download PDF</summary><ul>{% for download in selected.downloads %}<li><a href="{{ download.url }}">{{ download.label }}</a></li>{% endfor %}</ul></details>{% endif %}</footer>
+      {% else %}<p>No browsable content was found for this source.</p>{% endif %}
+    </section>
+  </div>
+</div>

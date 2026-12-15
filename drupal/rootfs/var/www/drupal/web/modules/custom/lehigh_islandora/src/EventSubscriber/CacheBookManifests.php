@@ -34,6 +34,9 @@ final class CacheBookManifests implements EventSubscriberInterface {
     // see if we have a cached response on disk.
     $path = $request->getPathInfo();
     $file_path = self::getCachedFilePath($request, $path);
+    if ($file_path === '') {
+      return;
+    }
     if (file_exists($file_path)) {
       $file_contents = file_get_contents($file_path);
       $response = new Response($file_contents, Response::HTTP_OK);
@@ -62,6 +65,9 @@ final class CacheBookManifests implements EventSubscriberInterface {
 
     $path = $request->getPathInfo();
     $file_path = self::getCachedFilePath($request, $path);
+    if ($file_path === '') {
+      return;
+    }
 
     // don't save non-200 responses.
     $response = $event->getResponse();
@@ -121,20 +127,19 @@ final class CacheBookManifests implements EventSubscriberInterface {
    */
   protected static function getCachedFilePath(Request $request, string $path): string {
     $filesystem = \Drupal::service('file_system');
-    $base_dir = 'private://iiif';
-    $base_dir .= '/' . $request->getHost();
+    $filepath = 'private://iiif';
+    $filepath .= '/' . $request->getHost();
 
     // Make a subdirectory based on the current user's role IDs.
     $role_ids = \Drupal::currentUser()->getRoles();
     $role_ids = implode('', $role_ids);
-    $base_dir .= '/' . md5($role_ids);
-
+    $filepath .= '/' . md5($role_ids);
+    $filepath .= $path . '.json';
+    $base_dir = dirname($filepath);
     $filesystem->prepareDirectory($base_dir, FileSystemInterface::CREATE_DIRECTORY);
 
-    $base_dir = $filesystem->realpath($base_dir);
-    $file_path = $base_dir . $path . '.json';
-
-    return $file_path;
+    $file = $filesystem->realpath($filepath);
+    return $file ?: '';
   }
 
 }

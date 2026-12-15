@@ -8,7 +8,7 @@ spec:
     app: islandora-ocrpdf
   ports:
     - protocol: TCP
-      port: 8092
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,20 +27,24 @@ spec:
     spec:
       containers:
         - name: scyllaridae-ocrpdf
-          image: lehighlts/scyllaridae-ocrpdf:main@sha256:2490f889a1d2210e672ba5eb6f644fc2b9a6082b3e2233a3eafdb41705327d7d
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-ocrpdf:main@sha256:fa5c43e07339e49834456facb581c3ccc41ed6c33446d242b6d9fa6650a1dd77
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "128Mi"
+              memory: "8Gi"
               cpu: "500m"
             limits:
-              memory: "2Gi"
+              memory: "8Gi"
           ports:
             - containerPort: 8080
-              hostPort: 8092
           readinessProbe:
             httpGet:
               path: /healthcheck

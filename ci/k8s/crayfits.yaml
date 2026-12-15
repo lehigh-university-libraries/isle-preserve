@@ -8,7 +8,7 @@ spec:
     app: islandora-crayfits
   ports:
     - protocol: TCP
-      port: 8083
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,20 +27,26 @@ spec:
     spec:
       containers:
         - name: scyllaridae-crayfits
-          image: lehighlts/scyllaridae-fits:main@sha256:4d3b29bfab1eef3c42ac8ee2367b2d489bb21953bca7d110add5b16eeb2ed220
+          image: islandora/crayfits:7.1.3@sha256:397636e775bb9c07c60954c20810c4f8a7dc0a8b0ab115cafee71d4a6216a451
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: "CRAYFITS_WEBSERVICE_URI"
+              value: "http://fits:8080/fits/examine"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "32Mi"
+              memory: "12Gi"
               cpu: "100m"
             limits:
-              memory: "1Gi"
+              memory: "12Gi"
           ports:
             - containerPort: 8080
-              hostPort: 8083
           readinessProbe:
             httpGet:
               path: /healthcheck

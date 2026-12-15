@@ -2,16 +2,14 @@
 
 set -eou pipefail
 
+pushd /opt/islandora/d10_lehigh_agile
+
 if [ "$(hostname)" = "islandora-prod" ]; then
   echo "Not running from production server. Exiting"
   exit 1
 fi
 
-F="./tmp/drupal/drupal.sql"
-
-sudo touch ./drupal.sql.gz ./drupal.sql
-current_user=$(whoami)
-sudo chown "$current_user" ./drupal.sql.gz ./drupal.sql
+F="/opt/islandora/volumes/tmp/drupal/drupal.sql"
 
 YEAR=$(date +"%Y")
 MONTH=$(date +"%m")
@@ -26,15 +24,19 @@ if [ -f "${F}" ]; then
   file_age=$((current_time - file_modification_time))
   if [[ $file_age -gt 43200 ]]; then
     echo "Removing old SQL file. It's ${file_age}s old"
-    rm "${F}"
+    sudo rm "${F}"
   fi
 fi
 
 if [ ! -f "${F}" ]; then
+  pushd /tmp
   scp islandora-prod.lib.lehigh.edu:"/opt/islandora/backups/$YEAR/$MONTH/$DAY/drupal.sql.gz" .
   gunzip drupal.sql.gz
-  mv drupal.sql ./tmp/drupal/
+  sudo mv drupal.sql /opt/islandora/volumes/tmp/drupal/
+  popd
 fi
-CONTAINER=$(docker container ls --format '{{.Names}}' | grep drupal)
-docker exec $CONTAINER drush sqlq --debug --file /tmp/drupal.sql
-docker exec $CONTAINER drush cr
+
+docker compose exec drupal drush sqlq --debug --file /tmp/drupal.sql
+docker compose exec drupal drush cr
+
+popd

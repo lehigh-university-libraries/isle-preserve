@@ -8,7 +8,7 @@ spec:
     app: fits
   ports:
     - protocol: TCP
-      port: 8084
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: fits
-          image: islandora/fits:4.0.5@sha256:e1640c4d7f002f25816bf5c61e26bae90b407ac0105ca6894ca1960d674f1baa
+          image: islandora/fits:7.1.3@sha256:965a2c6559c907428ea6abd29a70dba5e2edc6be7854a5b47cac3e06f0f041be
           imagePullPolicy: IfNotPresent
           env:
             - name: FITS_MAX_REQUEST_SIZE
@@ -36,13 +36,12 @@ spec:
               value: "100000"
           resources:
             requests:
-              memory: "256Mi"
+              memory: "8Gi"
               cpu: "250m"
             limits:
-              memory: "4Gi"
+              memory: "8Gi"
           ports:
             - containerPort: 8080
-              hostPort: 8084
           readinessProbe:
             httpGet:
               path: /fits/version

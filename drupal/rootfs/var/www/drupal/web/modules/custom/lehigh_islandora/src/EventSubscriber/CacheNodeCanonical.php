@@ -37,6 +37,11 @@ final class CacheNodeCanonical implements EventSubscriberInterface {
     $path = $request->getPathInfo();
     $file_path = self::getCachedFilePath($request, $path);
     if (file_exists($file_path)) {
+      // Mark the cached response as stale after 10d.
+      if ((time() - filemtime($file_path)) > 864000) {
+        return;
+      }
+
       $file_contents = file_get_contents($file_path);
       $response = new Response($file_contents, Response::HTTP_OK);
       $response->headers->set('Link', '<https://preserve.lehigh.edu/' . $path . '>; rel="canonical"');
@@ -67,6 +72,10 @@ final class CacheNodeCanonical implements EventSubscriberInterface {
     }
 
     $path = $request->getPathInfo();
+    if (substr(ltrim($path, "/"), 0, 5) === "node/") {
+      return;
+    }
+
     $file_path = self::getCachedFilePath($request, $path);
     $response->headers->set('Link', '<https://preserve.lehigh.edu/' . $path . '>; rel="canonical"');
 
@@ -85,7 +94,12 @@ final class CacheNodeCanonical implements EventSubscriberInterface {
           $node = FALSE;
           if ($request->attributes->has('node')) {
             $nid = $request->attributes->get('node');
-            $node = is_object($nid) ? $nid : Node::load($nid);
+            if (is_object($nid)) {
+              $node = $nid;
+            }
+            elseif (is_numeric($nid) && (int) $nid > 0) {
+              $node = Node::load((int) $nid);
+            }
           }
 
           // If we're invalidating a node, clear its disk cache.
@@ -136,20 +150,36 @@ final class CacheNodeCanonical implements EventSubscriberInterface {
       return FALSE;
     }
 
-    // Only apply on the node canonical view or our collections/browse views.
+    if (\Drupal::currentUser()->isAuthenticated()) {
+      return FALSE;
+    }
+
+    // Only apply on the homepage, collections/browse Views,
+    // and canonical node URIs.
     $route_name = $request->attributes->get('_route');
-    if (in_array($route_name, ["view.browse.main", "entity.node.canonical"])) {
-      if ($request->attributes->has('node')) {
-        $node = $request->attributes->get('node');
-        if ($node instanceof NodeInterface && $node->bundle() !== 'islandora_object') {
+    if (!in_array($route_name, [
+      'view.homepage.page_1',
+      'view.browse.main',
+      'entity.node.canonical',
+    ])) {
+      return FALSE;
+    }
+    if ($request->attributes->has('node')) {
+      $node = $request->attributes->get('node');
+      if ($node instanceof NodeInterface) {
+        if ($node->bundle() !== 'islandora_object') {
+          return FALSE;
+        }
+        if (in_array($node->id(), [453222])) {
+          return FALSE;
+        }
+        if (lehigh_islandora_node_is_locally_restricted($node)) {
           return FALSE;
         }
       }
-
-      return TRUE;
     }
 
-    return FALSE;
+    return TRUE;
   }
 
   /**
@@ -163,8 +193,12 @@ final class CacheNodeCanonical implements EventSubscriberInterface {
     // Make a subdirectory based on the current user ID.
     $base_dir .= '/' . \Drupal::currentUser()->id();
 
-    // Another dir based on the current path.
-    $base_dir .= '/' . $path;
+    // Another dir based on the current path
+    // unless it's the homepage node - keep that at the root dir.
+    // @todo just check on <front>.
+    if ($path !== 'home') {
+      $base_dir .= '/' . $path;
+    }
     $filesystem->prepareDirectory($base_dir, FileSystemInterface::CREATE_DIRECTORY);
     $base_dir = $filesystem->realpath($base_dir);
 

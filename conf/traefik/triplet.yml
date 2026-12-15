@@ -1,0 +1,13 @@
+http:
+  services:
+    triplet:
+      loadBalancer:
+        servers:
+          - url: http://triplet:8080
+  routers:
+    triplet:
+      rule: Host(`{{ env "DOMAIN" }}`) && PathPrefix(`/iiif`)
+      priority: 100
+      parentRefs:
+        - captcha-protected
+      service: triplet

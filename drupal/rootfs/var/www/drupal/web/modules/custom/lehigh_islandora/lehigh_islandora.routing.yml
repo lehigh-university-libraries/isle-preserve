@@ -18,6 +18,93 @@ lehigh_islandora.paged_content:
   requirements:
     _permission: "access content"
 
+lehigh_islandora.source_browser_landing:
+  path: "/pfaffs"
+  defaults:
+    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::landing'
+    _title_callback: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::landingTitle'
+  requirements:
+    _permission: "access content"
+
+lehigh_islandora.source_browser_json:
+  path: "/api/v1/source-browser/{node}"
+  defaults:
+    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::json'
+    _title: "Source Browser"
+  requirements:
+    _permission: "access content"
+    _entity_access: "node.view"
+  options:
+    parameters:
+      node:
+        type: entity:node
+
+lehigh_islandora.source_browser_transcription:
+  path: "/api/v1/source-browser/{node}/transcription/{issue_id}/{page_id}"
+  defaults:
+    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::transcription'
+  requirements:
+    _permission: "access content"
+    _entity_access: "node.view"
+    issue_id: '\d+'
+    page_id: '\d+'
+  options:
+    parameters:
+      node:
+        type: entity:node
+
+lehigh_islandora.source_browser_search:
+  path: "/api/v1/source-browser/{node}/search"
+  defaults:
+    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::search'
+    _title: "Source Browser Search"
+  requirements:
+    _permission: "access content"
+    _entity_access: "node.view"
+  options:
+    parameters:
+      node:
+        type: entity:node
+
+lehigh_islandora.source_browser_index:
+  path: "/api/v1/source-browser/{node}/index"
+  defaults:
+    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::index'
+    _title: "Source Browser Index"
+  requirements:
+    _permission: "access content"
+    _entity_access: "node.view"
+  options:
+    parameters:
+      node:
+        type: entity:node
+
+lehigh_islandora.source_browser_index_hits:
+  path: "/api/v1/source-browser/{node}/index/{term_id}"
+  defaults:
+    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::index'
+  requirements:
+    _permission: "access content"
+    _entity_access: "node.view"
+    term_id: '\d+'
+  options:
+    parameters:
+      node:
+        type: entity:node
+
+lehigh_islandora.source_browser_downloads:
+  path: "/api/v1/source-browser/{node}/downloads"
+  defaults:
+    _controller: '\Drupal\lehigh_islandora\Controller\SourceBrowserController::downloads'
+    _title: "Source Browser Downloads"
+  requirements:
+    _permission: "access content"
+    _entity_access: "node.view"
+  options:
+    parameters:
+      node:
+        type: entity:node
+
 lehigh_islandora.legacy_solr_redirect:
   path: "/islandora/rest/v1/solr/{pid}"
   defaults:
@@ -92,10 +179,24 @@ lehigh_islandora.lehigh_islandora_vanity_fair:
       child:
         type: integer
 
-lehigh_islandora.transform_search:
-  path: "/tsearch"
+lehigh_islandora.gunn_bepress:
+  path: "/pfaffs/gunn/{id}"
   defaults:
-    _title: "Transform Search"
-    _form: 'Drupal\lehigh_islandora\Form\TransformSearchForm'
+    _title: "Gunn Diaries Redirect"
+    _controller: '\Drupal\lehigh_islandora\Controller\PfaffsBepressRedirects::perform'
   requirements:
     _permission: "access content"
+  options:
+    parameters:
+      id:
+        type: integer
+
+lehigh_islandora.queue:
+  path: "/admin/reports/queue"
+  defaults:
+    _form: '\Drupal\lehigh_islandora\Form\ProcessQueue'
+    _title: "Islandora events queue"
+  requirements:
+    _permission: "administer rest resources"
+  options:
+    _admin_route: TRUE

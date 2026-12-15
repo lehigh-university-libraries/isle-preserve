@@ -1,0 +1,123 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: islandora-scribe-pdf
+spec:
+  selector:
+    app: islandora-scribe-pdf
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: islandora-scribe-pdf
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: islandora-scribe-pdf
+  template:
+    metadata:
+      labels:
+        app: islandora-scribe-pdf
+    spec:
+      containers:
+        - name: scribe-pdf
+          image: lehighlts/scyllaridae-scribe-pdf:main@sha256:01acf26f2cde65548aed1f0efef2fe3623ea695321edbe587612490c1a3b1fe3
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SCRIBE_API_URL
+              valueFrom:
+                secretKeyRef: {name: scribe, key: api-url}
+            - name: SCRIBE_API_TOKEN
+              valueFrom:
+                secretKeyRef: {name: scribe, key: api-token}
+            - name: SCRIBE_WORKSPACE_ID
+              valueFrom:
+                secretKeyRef: {name: scribe, key: workspace-id}
+            - name: MERGEPDF_ASSEMBLY_URL
+              value: http://islandora-mergepdf-assemble:8080/
+            - name: JWKS_URI
+              value: https://preserve.lehigh.edu/oauth/discovery/keys
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef: {name: islandora-prod-ca, key: islandora-prod.pem}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi}
+            limits: {memory: 4Gi, ephemeral-storage: 10Gi}
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /healthcheck, port: 8080}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: islandora-mergepdf-assemble
+spec:
+  selector:
+    app: islandora-mergepdf-assemble
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: islandora-mergepdf-assemble
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: islandora-mergepdf-assemble
+  template:
+    metadata:
+      labels:
+        app: islandora-mergepdf-assemble
+    spec:
+      containers:
+        - name: mergepdf
+          image: islandora/mergepdf:reuse-hocr@sha256:ae9e18e0018d627b5ac8714fbc3208eecf206f36cb2a647ba797a57fbb1d20eb
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SCYLLARIDAE_YML_PATH
+              value: /app/scyllaridae-assemble.yml
+          resources:
+            requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 2Gi}
+            limits: {memory: 4Gi, ephemeral-storage: 8Gi}
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /healthcheck, port: 8080}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: islandora-scribe-pdf
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/proxy-body-size: "1024m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "86400"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "86400"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [isle-microservices.cc.lehigh.edu]
+      secretName: cc-tls
+  rules:
+    - host: isle-microservices.cc.lehigh.edu
+      http:
+        paths:
+          - path: /scribe-pdf(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: islandora-scribe-pdf
+                port: {number: 8080}

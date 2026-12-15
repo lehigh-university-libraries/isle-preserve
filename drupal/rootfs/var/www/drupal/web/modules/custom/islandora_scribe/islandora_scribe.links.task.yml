@@ -1,0 +1,10 @@
+islandora_scribe.pull:
+  route_name: islandora_scribe.pull
+  base_route: entity.node.canonical
+  title: 'Pull from Scribe'
+  weight: 30
+islandora_scribe.editor:
+  route_name: islandora_scribe.editor
+  base_route: entity.node.canonical
+  title: 'Edit in Scribe'
+  weight: 31

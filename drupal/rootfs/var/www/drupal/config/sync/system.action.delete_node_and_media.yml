@@ -1,12 +1,15 @@
+uuid: null
+langcode: en
 status: true
 dependencies:
+  module:
+    - islandora
+    - node
   enforced:
     module:
       - islandora
-  module:
-    - islandora
 id: delete_node_and_media
-label: 'Delete node(s) and associated media'
+label: 'Node - delete node and all associated media'
 type: node
 plugin: delete_node_and_media
 configuration: {  }

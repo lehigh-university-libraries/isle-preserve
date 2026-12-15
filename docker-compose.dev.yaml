@@ -1,3 +1,9 @@
+x-logging: &logging
+  driver: "json-file"
+  options:
+    max-size: "100m"
+    max-file: "3"
+
 services:
   alpaca:
     environment:
@@ -9,126 +15,154 @@ services:
       ALPACA_DERIVATIVE_WHISPER_URL: http://whisper:8080
       ALPACA_DERIVATIVE_OCRPDF_URL: http://ocrpdf:8080
       ALPACA_DERIVATIVE_HTR_URL: http://ocrpdf:8080
-  cantaloupe:
-    volumes:
-      - cantaloupe-data:/data:Z,rw
+      ALPACA_DERIVATIVE_SCRIBE_URL: http://scribe:8080
+  drupal-cron:
+    profiles: [none]
+  rollout:
+    profiles: [none]
+  drupal-lehigh:
+    profiles: [none]
+  traefik:
+    ports:
+      - 8080:8080
   drupal:
+    build:
+      context: ./drupal
+      x-bake:
+        cache-from:
+          - type=registry,ref=ghcr.io/lehigh-university-libraries/${COMPOSE_PROJECT_NAME}:local
+          - type=registry,ref=ghcr.io/lehigh-university-libraries/${COMPOSE_PROJECT_NAME}:main
+        cache-to:
+          - type=inline
+        platforms:
+          - linux/arm64
     environment:
-      LEHIGH_TRANSFORM_SERVICE_URI: "http://transformer:8080"
-    volumes:
-      - type: volume
-        source: drupal-public-files
-        target: /var/www/drupal/web/sites/default/files
-        read_only: false
-      - type: volume
-        source: drupal-private-files
-        target: /var/www/drupal/private
-        read_only: false
-      - fcrepo-data:/fcrepo:r
-      - ./drupal/rootfs/var/www/drupal:/var/www/drupal:z,rw,${CONSISTENCY}
-  fcrepo:
-    volumes:
-      - fcrepo-data:/data:Z,rw
-  transformer:
-    image: ghcr.io/lehigh-university-libraries/sentence-transformer:main@sha256:d7219810daf842d75d70bf249cda1d455af864d9d37168ede4725ddd4af2a574
-  mariadb:
-    image: mariadb:11.7.2-noble@sha256:310d29fbb58169dcddb384b0ff138edb081e2773d6e2eceb976b3668089f2f84
+      URI_SCHEME: http
+      DRUPAL_ENABLE_HTTPS: "false"
     secrets:
-      - source: DB_ROOT_PASSWORD
-        target: MARIADB_ROOT_PASSWORD
-    healthcheck:
-      test: test /run/mysqld/mysqld.sock
+      - source: UID
+    volumes:
+      - drupal-public-files:/var/www/drupal/web/sites/default/files:rw
+      - ./tmp/drupal-private-files:/var/www/drupal/private:rw
+      - fcrepo-data:/fcrepo:rw
+      - ./tmp/drupal:/tmp:rw
+      - ./tmp/nginx:/var/lib/nginx/tmp:rw
+      - ./tmp/nginx-cache:/var/cache/nginx:rw
+      - ./drupal/rootfs/var/www/drupal:/var/www/drupal:z,rw,${CONSISTENCY}
+  mariadb:
     ports:
       - 3306:3306
   memcached:
     command: memcached -m 256 -I 5m
-  parry:
-    volumes:
-      - ./conf/parry/scyllaridae.ci.yml:/app/scyllaridae.yml:r
   fits:
-    image: islandora/fits:4.0.4@sha256:ea9ae57d3c5782aaf4cea0708047f9efe3bd3c3cf5caebef3b1efcd8e7323d84
+    logging: *logging
+    image: islandora/fits:7.1.3@sha256:965a2c6559c907428ea6abd29a70dba5e2edc6be7854a5b47cac3e06f0f041be
     volumes:
       - ./tmp/fits:/tmp:rw
   crayfits:
-    image: lehighlts/scyllaridae-fits:main@sha256:de8b726ff9a8917d895d9fabe25ac266733b04a7874a09c8bb96adfff5b3f2aa
+    logging: *logging
+    image: islandora/crayfits:7.1.3@sha256:397636e775bb9c07c60954c20810c4f8a7dc0a8b0ab115cafee71d4a6216a451
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
       - ./tmp/crayfits:/tmp:rw
       - ./certs/rootCA.pem:/app/ca.pem:r
   hls:
-    image: lehighlts/scyllaridae-hls:main@sha256:215bcef818319bcbbae74c765ee9d2329e0bc7b8714bd247f28d195c3f80a73a
+    logging: *logging
+    image: ghcr.io/lehigh-university-libraries/scyllaridae-hls:main@sha256:82179e5d80b1d661540e3bb9a14801de0a0b5a4203d6435ebd8e8e267cced01c
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
-    volumes:
-      - ./certs/rootCA.pem:/app/ca.pem:r
+    secrets:
+      - source: CERT_PUBLIC_KEY
+      - source: CERT_AUTHORITY
+      - source: JWT_PUBLIC_KEY
   homarus:
-    image: lehighlts/scyllaridae-ffmpeg:main@sha256:0333c04f717ce3ef48e1b152facaca0ad355b06e27480ef42b0fd193cb3aac4b
+    logging: *logging
+    image: islandora/homarus:7.1.3@sha256:b2f16b62c0a66dff84e882cc873e2086f509ebaf42b19eecfc2c515f2a856d5c
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
       - ./tmp/homarus:/tmp:rw
       - ./certs/rootCA.pem:/app/ca.pem:r
   houdini:
-    image: lehighlts/scyllaridae-imagemagick:main@sha256:eb07db108bc7e9503c48d4c1d7a64097c15ab903303ed47a7a371dad04535e88
+    logging: *logging
+    image: islandora/houdini:7.1.3@sha256:d19ab4c8c926be4c6f9a695a444c7f65361fb8b55fd38314048b808a8ab64c56
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
       - ./tmp/houdini:/tmp:rw
       - ./certs/rootCA.pem:/app/ca.pem:r
   hypercube:
-    image: lehighlts/scyllaridae-tesseract:main@sha256:3381d88e4996a7f252563f283777cf1874c2e2ce2751e37105edb25737148309
+    logging: *logging
+    image: islandora/hypercube:7.1.3@sha256:b43a6b1c182e4922fd8d8f01f9bb84769175090bf15cbbf02e8fbac591d1fd83
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
       - ./tmp/hypercube:/tmp:rw
       - ./certs/rootCA.pem:/app/ca.pem:r
   ocrpdf:
-    image: lehighlts/scyllaridae-ocrpdf:main@sha256:9f34d886385a3e552717d308d0165950341711e5d2bb03a4a789016acc8f1f36
+    logging: *logging
+    image: ghcr.io/lehigh-university-libraries/scyllaridae-ocrpdf:main@sha256:2d62f9e88d7ca0a174be929583f73bc05cecd0c42b671800f8ce4f01345988bb
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
+  scribe:
+    logging: *logging
+    image: lehighlts/scyllaridae-scribe:main@sha256:0fb867d7f925f0a79cbc285bd1bc558b7011460b09f9020c5317b1e4084a4d40
+    environment:
+      JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
+      SCRIBE_API_URL: ${SCRIBE_API_URL}
+      SCRIBE_API_TOKEN: ${SCRIBE_API_TOKEN}
+      SCRIBE_WORKSPACE_ID: ${SCRIBE_WORKSPACE_ID}
+      ISLANDORA_SCRIBE_CORRELATION_URL: https://${DOMAIN}/islandora-scribe/correlation
+      ISLANDORA_SCRIBE_CORRELATION_SECRET: ${ISLANDORA_SCRIBE_CORRELATION_SECRET}
+    volumes:
+      - ./certs/rootCA.pem:/app/ca.pem:r
   libreoffice:
-    image: lehighlts/scyllaridae-libreoffice:main@sha256:59042c764e85e72c6c02adc8d4e08ba47578f5d2f38eae58e111733758a59048
+    logging: *logging
+    image: ghcr.io/lehigh-university-libraries/scyllaridae-libreoffice:main@sha256:58ae1d7f9f8b209af22ce4d4989f43355679dfde829aa1ba51b10d6515c0c934
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
-    volumes:
-      - ./certs/rootCA.pem:/app/ca.pem:r
+    secrets:
+      - source: CERT_PUBLIC_KEY
+      - source: CERT_AUTHORITY
+      - source: JWT_PUBLIC_KEY
   coverpage:
-    image: lehighlts/scyllaridae-coverpage:main@sha256:688e750e64f226fb9f2a0a68a43011d1e29baa4452eefa055af2ef97b1d63806
+    logging: *logging
+    image: ghcr.io/lehigh-university-libraries/scyllaridae-coverpage:main@sha256:6e4439a461c18349212bb1a78fb42a190097a75f92ad9cbefc041ab8cc69de75
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
-    volumes:
-      - ./certs/rootCA.pem:/app/ca.pem:r
-  cache-warmer:
-    image: lehighlts/scyllaridae-cache-warmer:main@sha256:3c07e44cb37f449222c36a59a09622c405fa16ec3e46980a1f97950d2a591e86
-    environment:
-      JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
-      DRUPAL_URL: "https://${DOMAIN}"
-    volumes:
-      - ./certs/rootCA.pem:/app/ca.pem:r
+    secrets:
+      - source: CERT_PUBLIC_KEY
+      - source: CERT_AUTHORITY
+      - source: JWT_PUBLIC_KEY
   mergepdf:
-    image: lehighlts/scyllaridae-mergepdf:main@sha256:3fb25682b641ba8c816b353905816adf76a3049b6e0762dcf3fe7338ffe8030a
+    logging: *logging
+    image: islandora/mergepdf:reuse-hocr@sha256:ae9e18e0018d627b5ac8714fbc3208eecf206f36cb2a647ba797a57fbb1d20eb
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
       MAX_THREADS: 3
+    secrets:
+      - source: CERT_PUBLIC_KEY
+      - source: CERT_AUTHORITY
+      - source: JWT_PUBLIC_KEY
+  drupal-static:
     volumes:
-      - ./certs/rootCA.pem:/app/ca.pem:r
-  xhgui-mongodb:
-    image: percona/percona-server-mongodb:3.6@sha256:364ac99e61ec8d15a7ca89dfbf809156d6fbab51e45cb4f2540daeaaf7b8e7e7
-    command: --storageEngine=wiredTiger
-    environment:
-      - MONGO_INITDB_DATABASE=xhprof
+      - ./tmp/drupal-private-files/canonical/${DOMAIN}/0:/usr/share/nginx/drupal:ro
+      - ./tmp/drupal-private-files/iiif/${DOMAIN}/294de3557d9d00b3d2d8a1e6aab028cf:/usr/share/nginx/iiif:ro
+      - drupal-public-files:/var/www/drupal/web/sites/default/files:ro
+      - ./tmp/drupal-static:/tmp:rw
+      - ./tmp/nginx-static:/var/lib/nginx/tmp:rw
+      - ./tmp/nginx-static-cache:/var/cache/nginx:rw
+      - ./tmp/drupal/web:/var/www/drupal/web:rw
+  fcrepo:
     volumes:
-      - xhgui-data:/data/db
-  xhgui:
-    image: xhgui/xhgui@sha256:cbeb3709a847f551e5144bd07699c92f5985130241797044cf7e0aa1e6b75c57
+      - fcrepo-data:/data:rw
+      - ./tmp/fcrepo:/tmp:rw
+  triplet:
     volumes:
-      - ./conf/xhgui/config:/var/www/xhgui/config
-      - ./conf/xhgui/nginx.conf:/etc/nginx/http.d/default.conf:ro
-    environment:
-      - XHGUI_MONGO_HOSTNAME=xhgui-mongodb
-      - XHGUI_MONGO_DATABASE=xhprof
-    depends_on:
-      - xhgui-mongodb
-  rollout:
-    profiles: [donotstart]
+      - drupal-public-files:/public:r
+      - ./tmp/drupal-private-files:/private:r
+      - fcrepo-data:/fcrepo:r
+      - ./certs/rootCA.pem:/etc/ssl/certs/lehigh.pem:r
+      - ./conf/triplet/config.yaml:/etc/triplet/config.yaml:r
+      - ./tmp/triplet-cache:/var/lib/triplet/cache:rw

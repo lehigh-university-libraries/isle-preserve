@@ -1,0 +1,119 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: islandora-lightonocr
+spec:
+  selector:
+    app: islandora-lightonocr
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: islandora-lightonocr
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: islandora-lightonocr
+  template:
+    metadata:
+      labels:
+        app: islandora-lightonocr
+    spec:
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        - name: model-download
+          image: docker.io/curlimages/curl@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              base=https://huggingface.co/prithivMLmods/LightOnOCR-3-4B-GGUF/resolve/8a5f9c3f8687860e052bf30efa043e33ea1ebcb7
+              curl --fail --location --retry 3 "$base/LightOnOCR-3-4B.Q4_K_M.gguf" -o /models/model.gguf
+              curl --fail --location --retry 3 "$base/LightOnOCR-3-4B.mmproj-bf16.gguf" -o /models/mmproj.gguf
+              echo '65a9f78fd67102aeffa98790b3e3eeb33855ded764f94d1cdb42fd0532dda497  /models/model.gguf' | sha256sum -c -
+              echo '4c4f14c8bda8cd67cf4822f99c7c57b6353fd4907cba38d5535987d0db06dd8e  /models/mmproj.gguf' | sha256sum -c -
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      containers:
+        - name: lightonocr
+          image: ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:6bbf1bd33f7f5e12bbeb6d6f08c1df30367bb03727521bc222e286ee083eb5e3
+          args:
+            - --model
+            - /models/model.gguf
+            - --mmproj
+            - /models/mmproj.gguf
+            - --alias
+            - lightonocr3-4b-bf16
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --ctx-size
+            - "16384"
+            - --parallel
+            - "1"
+            - --gpu-layers
+            - auto
+            - --chat-template-kwargs
+            - '{"enable_thinking":false}'
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: "2"
+              memory: 16Gi
+            limits:
+              memory: 32Gi
+              nvidia.com/gpu: 1
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+      volumes:
+        - name: models
+          emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: islandora-lightonocr
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /v1/chat/completions
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 70m
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - isle-microservices.cc.lehigh.edu
+      secretName: cc-tls
+  rules:
+    - host: isle-microservices.cc.lehigh.edu
+      http:
+        paths:
+          - path: /lighton/v1/chat/completions
+            pathType: Exact
+            backend:
+              service:
+                name: islandora-lightonocr
+                port:
+                  number: 8080

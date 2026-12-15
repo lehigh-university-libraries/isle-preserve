@@ -6,7 +6,6 @@ dependencies:
     - 'block_content:basic:c1cd18d8-17fb-4add-839b-c26334e711c5'
   module:
     - block_content
-    - islandora
   theme:
     - lehigh
 id: lehigh_upperfooterlinks
@@ -20,12 +19,5 @@ settings:
   label: 'Upper Footer Links'
   label_display: '0'
   provider: block_content
-  status: true
-  info: ''
   view_mode: full
-visibility:
-  media_source_mimetype:
-    id: media_source_mimetype
-    negate: false
-    context_mapping: {  }
-    mimetype: ''
+visibility: {  }

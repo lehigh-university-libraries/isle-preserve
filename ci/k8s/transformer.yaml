@@ -8,7 +8,7 @@ spec:
     app: sentence-transformer
   ports:
     - protocol: TCP
-      port: 8094
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,17 +27,16 @@ spec:
     spec:
       containers:
         - name: sentence-transformer
-          image: ghcr.io/lehigh-university-libraries/sentence-transformer:main@sha256:d7219810daf842d75d70bf249cda1d455af864d9d37168ede4725ddd4af2a574
+          image: ghcr.io/lehigh-university-libraries/sentence-transformer:main@sha256:3463cf1178c367079970a8916b2671b0701dc80733126d799033851232723c18
           imagePullPolicy: IfNotPresent
           resources:
             requests:
-              memory: "1Gi"
+              memory: "2Gi"
               cpu: "1000m"
             limits:
               memory: "2Gi"
           ports:
             - containerPort: 8080
-              hostPort: 8094
           readinessProbe:
             httpGet:
               path: /healthcheck

@@ -1,0 +1,14 @@
+uuid: 3a560f78-7180-43cb-a623-407e880c36ec
+langcode: en
+status: true
+dependencies:
+  module:
+    - islandora_scribe
+id: transcribe_scribe_paged_content
+label: 'Paged Content - add hOCR for all children using Scribe'
+type: node
+plugin: transcribe_scribe_paged_content
+configuration:
+  queue: islandora-scribe-book
+  event: 'Generate Derivative'
+  context_id: 0

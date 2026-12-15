@@ -5,7 +5,7 @@ dependencies:
   module:
     - islandora_text_extraction
 id: get_ocr_from_service_file
-label: 'Extract Text from PDF Service File'
+label: 'Extract Text from PDF Service File (tesseract)'
 type: node
 plugin: generate_ocr_derivative
 configuration:

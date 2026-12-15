@@ -1,0 +1,11 @@
+langcode: en
+status: true
+dependencies:
+  module:
+    - islandora_scribe
+id: transcribe_scribe_paged_content
+label: 'Transcribe paged content using Scribe'
+type: node
+plugin: transcribe_scribe_paged_content
+configuration:
+  context_id: 0

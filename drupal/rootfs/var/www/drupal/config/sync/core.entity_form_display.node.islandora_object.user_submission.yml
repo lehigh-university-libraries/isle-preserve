@@ -8,6 +8,7 @@ dependencies:
     - field.field.node.islandora_object.field_abstract
     - field.field.node.islandora_object.field_access
     - field.field.node.islandora_object.field_add_coverpage
+    - field.field.node.islandora_object.field_administrator
     - field.field.node.islandora_object.field_affiliated_institution
     - field.field.node.islandora_object.field_alt_title
     - field.field.node.islandora_object.field_classification
@@ -42,8 +43,10 @@ dependencies:
     - field.field.node.islandora_object.field_file_uploads
     - field.field.node.islandora_object.field_frequency
     - field.field.node.islandora_object.field_full_title
+    - field.field.node.islandora_object.field_generate_pdf
     - field.field.node.islandora_object.field_genre
     - field.field.node.islandora_object.field_geographic_subject
+    - field.field.node.islandora_object.field_hide_downloads
     - field.field.node.islandora_object.field_hide_gscholar_metatags
     - field.field.node.islandora_object.field_hide_hocr
     - field.field.node.islandora_object.field_identifier
@@ -75,6 +78,7 @@ dependencies:
     - field.field.node.islandora_object.field_rights
     - field.field.node.islandora_object.field_self_submission_creator
     - field.field.node.islandora_object.field_site_disposition
+    - field.field.node.islandora_object.field_skip_merge_pdf
     - field.field.node.islandora_object.field_sort_by
     - field.field.node.islandora_object.field_source
     - field.field.node.islandora_object.field_subject
@@ -92,9 +96,8 @@ dependencies:
   module:
     - autocomplete_deluxe
     - controlled_access_terms
-    - entity_browser_entity_form
     - field_group
-    - file
+    - flysystem_gcs_cors
     - inline_entity_form
     - lehigh_islandora
     - text
@@ -274,6 +277,7 @@ third_party_settings:
         required_fields: true
     group_metadata_tabs:
       children:
+        - field_edtf_date_created
         - group_basic
         - group_date_tab
         - group_vocabularies
@@ -301,7 +305,6 @@ third_party_settings:
     group_date_tab:
       children:
         - field_copyright_date
-        - field_edtf_date_created
         - field_date_modified
         - field_date_other
         - field_date_season
@@ -386,7 +389,7 @@ third_party_settings:
       label: Other
       region: hidden
       parent_name: group_metadata_tabs
-      weight: 2
+      weight: 3
       format_type: tab
       format_settings:
         classes: ''
@@ -458,7 +461,7 @@ content:
     third_party_settings: {  }
   field_edtf_date_created:
     type: edtf_default
-    weight: 1
+    weight: 2
     region: content
     settings:
       strict_dates: false
@@ -484,7 +487,7 @@ content:
       sets: false
     third_party_settings: {  }
   field_file_uploads:
-    type: file_generic
+    type: flysystem_gcs_cors_file_widget
     weight: 15
     region: content
     settings:
@@ -538,7 +541,7 @@ content:
       placeholder: ''
     third_party_settings: {  }
   field_self_submission_creator:
-    type: inline_entity_form_complex
+    type: inline_entity_form_simple
     weight: 3
     region: content
     settings:
@@ -546,27 +549,10 @@ content:
       override_labels: true
       label_singular: ''
       label_plural: ''
-      auto_open: true
-      allow_new: true
-      allow_existing: false
-      allow_edit: false
-      match_operator: CONTAINS
-      allow_duplicate: false
-      hide_fieldset: false
-      hide_title: false
       collapsible: false
       collapsed: false
       revision: false
-      removed_reference: keep
-      config_labels_button: complex_label
-      labels:
-        label_singular_person: person
-        label_plural_person: people
-      add_existing_widget: select
-      auto_open_edit_form: 0
-    third_party_settings:
-      entity_browser_entity_form:
-        entity_browser_id: _none
+    third_party_settings: {  }
   status:
     type: boolean_checkbox
     weight: 16
@@ -585,6 +571,7 @@ content:
 hidden:
   created: true
   field_add_coverpage: true
+  field_administrator: true
   field_affiliated_institution: true
   field_alt_title: true
   field_classification: true
@@ -612,8 +599,10 @@ hidden:
   field_edtf_date_captured: true
   field_extent: true
   field_frequency: true
+  field_generate_pdf: true
   field_genre: true
   field_geographic_subject: true
+  field_hide_downloads: true
   field_hide_gscholar_metatags: true
   field_hide_hocr: true
   field_identifier: true
@@ -639,6 +628,7 @@ hidden:
   field_relation: true
   field_resource_type: true
   field_site_disposition: true
+  field_skip_merge_pdf: true
   field_sort_by: true
   field_source: true
   field_subject: true

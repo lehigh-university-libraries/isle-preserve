@@ -8,7 +8,7 @@ spec:
     app: islandora-tesseract
   ports:
     - protocol: TCP
-      port: 8089
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -28,20 +28,24 @@ spec:
     spec:
       containers:
         - name: scyllaridae-tesseract
-          image: lehighlts/scyllaridae-tesseract:main@sha256:bd995e921e1f745f25c11b3cb30d09ef94b4521bafed3c3ba0265892064ac46a
+          image: islandora/hypercube:7.1.3@sha256:b43a6b1c182e4922fd8d8f01f9bb84769175090bf15cbbf02e8fbac591d1fd83
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "128Mi"
+              memory: "4Gi"
               cpu: "250m"
             limits:
-              memory: "2Gi"
+              memory: "4Gi"
           ports:
-            - hostPort: 8089
-              containerPort: 8080
+            - containerPort: 8080
           readinessProbe:
             httpGet:
               path: /healthcheck

@@ -1,74 +1,67 @@
 {
-  branchPrefix: 'renovate.',
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: [
-    'config:best-practices',
-    ':rebaseStalePrs',
-    'customManagers:dockerfileVersions',
+    'github>lehigh-university-libraries/renovate-config',
+    'github>lehigh-university-libraries/renovate-config:weeklyBump.json5',
   ],
+  composer: {
+    constraints: {
+      php: '8.4.*',
+    },
+  },
   kubernetes: {
-    fileMatch: [
-      'ci/k8s/.+\\.yaml$',
+    managerFilePatterns: [
+      '/ci/k8s/.+\\.yaml$/',
     ],
+  },
+  lockFileMaintenance: {
+    enabled: false,
   },
   packageRules: [
     {
       matchDatasources: [
-        'repology',
+        'packagist',
       ],
-      versioning: 'loose',
+      matchPackageNames: [
+        'library/pdf.js',
+      ],
+      enabled: false,
+    },
+    {
+      matchDatasources: [
+        'docker',
+      ],
+      matchUpdateTypes: [
+        'major',
+      ],
+      groupName: 'islandora-major-update',
+      matchPackageNames: [
+        'islandora/*',
+      ],
     },
     {
       matchDatasources: [
         'docker',
       ],
       matchPackageNames: [
-        'us-docker.pkg.dev/lehigh-lts-images/internal/actions-runner',
+        'ghcr.io/lehigh-university-libraries/actions-runner',
+        'us-docker.pkg.dev/lehigh-lts-images/public/fabricator',
       ],
       pinDigests: false,
-      rangeStrategy: 'replace',
-    },
-    {
-      matchUpdateTypes: [
-        'minor',
-        'patch',
-        'digest',
-      ],
-      groupName: 'all non-major dependencies',
-      schedule: [
-        'after 10pm on Friday',
-      ],
-      matchPackageNames: [
-        '*',
-      ],
-    },
-    {
-      matchUpdateTypes: [
-        'major',
-      ],
-      groupName: null,
-      matchPackageNames: [
-        '*',
-      ],
-      prConcurrentLimit: 1,
     },
   ],
   customManagers: [
     {
       customType: 'regex',
-      fileMatch: [
-        '^Dockerfile$',
+      managerFilePatterns: [
+        '/drupal/rootfs/var/www/drupal/composer.json/',
       ],
       matchStrings: [
-        '#\\s*renovate:\\s*datasource=(?<datasource>.*?) depName=(?<depName>.*?)( versioning=(?<versioning>.*?))?\\sARG .*?_VERSION="(?<currentValue>.*)"\\s',
+        '\\s+"url":\\s"https:\\/\\/github.com\\/mozilla\\/pdf\\.js\\/releases\\/download\\/v(?<currentValue>.*)\\/(?:pdfjs-[^\\/]+)-dist\\.zip"',
       ],
+      depNameTemplate: 'mozilla/pdf.js',
+      datasourceTemplate: 'github-releases',
+      versioningTemplate: 'semver-coerced',
     },
   ],
-  labels: [
-    'dependencies',
-  ],
-  osvVulnerabilityAlerts: true,
-  dependencyDashboardOSVVulnerabilitySummary: 'unresolved',
-  vulnerabilityAlerts: {
-    enabled: true,
-  },
 }

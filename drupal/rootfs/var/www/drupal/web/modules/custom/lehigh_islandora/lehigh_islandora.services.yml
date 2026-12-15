@@ -1,20 +1,12 @@
 services:
-  encoder.mods:
-    class: Drupal\lehigh_islandora\Encoder\ModsEncoder
-    tags:
-      - { name: 'encoder', format: 'mods' }
-  encoder.workbench_csv:
-    class: Drupal\lehigh_islandora\Encoder\WorkbenchCsvEncoder
-    tags:
-      - { name: 'encoder', format: 'workbench_csv' }
   lehigh_islandora.cache_book_manifests:
     class: Drupal\lehigh_islandora\EventSubscriber\CacheBookManifests
-    arguments: ['@config.factory']
+    arguments: ["@config.factory"]
     tags:
       - { name: event_subscriber }
   lehigh_islandora.cache_node_canonical:
     class: Drupal\lehigh_islandora\EventSubscriber\CacheNodeCanonical
-    arguments: ['@config.factory']
+    arguments: ["@config.factory"]
     tags:
       - { name: event_subscriber }
   lehigh_islandora.redirect_collections:
@@ -22,19 +14,25 @@ services:
     arguments: ['@config.factory']
     tags:
       - { name: event_subscriber }
+  lehigh_islandora.journal_browser.repository:
+    class: Drupal\lehigh_islandora\JournalBrowser\JournalBrowserRepository
+    arguments: ['@entity_type.manager', '@database', '@lehigh_islandora.source_browser.access', '@lehigh_islandora.download_resolver', '@config.factory']
+  lehigh_islandora.journal_browser.builder:
+    class: Drupal\lehigh_islandora\JournalBrowser\JournalBrowserBuilder
+    arguments: ['@lehigh_islandora.journal_browser.repository', '@request_stack', '@lehigh_islandora.source_browser.access', '@lehigh_islandora.source_browser.target_resolver', '@config.factory']
   lehigh_islandora.uriports:
     class: Drupal\lehigh_islandora\EventSubscriber\Uriports
-    arguments: ['@config.factory']
+    arguments: ["@config.factory"]
     tags:
       - { name: event_subscriber }
   lehigh_islandora.pdf_canonical:
     class: Drupal\lehigh_islandora\EventSubscriber\PdfCanonicalLink
-    arguments: ['@config.factory']
+    arguments: ["@config.factory"]
     tags:
       - { name: event_subscriber }
   lehigh_islandora.redirect_terms:
     class: Drupal\lehigh_islandora\EventSubscriber\RabbitHoleTerms
-    arguments: ['@config.factory']
+    arguments: ["@config.factory"]
     tags:
       - { name: event_subscriber }
   lehigh_islandora.facet_query_string_subscriber:
@@ -45,3 +43,23 @@ services:
     class: Drupal\lehigh_islandora\EventSubscriber\MediaInsertSubscriber
     tags:
       - { name: event_subscriber }
+  cache_context.on-campus:
+    class: Drupal\lehigh_islandora\Cache\OnCampusCacheContext
+    arguments: ['@request_stack']
+    tags:
+      - { name: cache.context, provider: lehigh_islandora }
+  lehigh_islandora.source_browser.access:
+    class: Drupal\lehigh_islandora\JournalBrowser\BrowserAccess
+  lehigh_islandora.download_resolver:
+    class: Drupal\lehigh_islandora\JournalBrowser\DownloadResolver
+    arguments: ['@entity_type.manager', '@lehigh_islandora.source_browser.access']
+  lehigh_islandora.source_browser.target_resolver:
+    class: Drupal\lehigh_islandora\JournalBrowser\BrowserTargetResolver
+    arguments: ['@entity_type.manager', '@views.executable', '@lehigh_islandora.source_browser.access']
+  lehigh_islandora.source_browser.importer:
+    class: Drupal\lehigh_islandora\JournalBrowser\SourceBrowserImporter
+    arguments: ['@entity_type.manager', '@lehigh_islandora.journal_browser.repository', '@database', '@file.repository', '@file_system', '@http_client']
+  lehigh_islandora.source_browser.page_cache_policy:
+    class: Drupal\lehigh_islandora\Cache\SourceBrowserPageCachePolicy
+    tags:
+      - { name: page_cache_response_policy }

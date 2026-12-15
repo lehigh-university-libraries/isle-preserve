@@ -8,7 +8,7 @@ spec:
     app: islandora-openai-htr
   ports:
     - protocol: TCP
-      port: 8088
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-htr
-          image: lehighlts/scyllaridae-openai-htr:main@sha256:535a5557a3a432ff1592e3f2f6f6027ccd516a7a1fa6e9a6caf75390ef94f1f2
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-openai-htr:main@sha256:f10528773e6cfea23bb7c3cc6c47326f577adcd40b74a70699b5a8527438afc4
           imagePullPolicy: IfNotPresent
           env:
             - name: OPENAI_API_KEY
@@ -37,15 +37,19 @@ spec:
                   key: api-key
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
-              memory: "128Mi"
+              memory: "2Gi"
               cpu: "250m"
             limits:
               memory: "2Gi"
           ports:
-            - hostPort: 8088
-              containerPort: 8080
+            - containerPort: 8080
           readinessProbe:
             httpGet:
               path: /healthcheck

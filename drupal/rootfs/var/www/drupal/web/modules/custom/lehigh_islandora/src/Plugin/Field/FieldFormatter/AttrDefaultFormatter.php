@@ -55,22 +55,28 @@ final class AttrDefaultFormatter extends FormatterBase {
    */
   public function viewElements(FieldItemListInterface $items, $langcode): array {
     $element = [];
+    $show_attribute_label = $this->label !== 'hidden';
+    $field_definition = $items->getFieldDefinition();
+    $render_as_html = $field_definition->getName() === 'field_abstract'
+      && $field_definition->getType() === 'textarea_attr';
 
     foreach ($items as $delta => $item) {
       $label = '';
-      $allowed_values = $item->possibleValues();
-      if ($item->attr0) {
-        $label = $allowed_values[$item->attr0] ?? $item->attr0;
-      }
-      elseif ($item->attr1) {
-        $label = $allowed_values[$item->attr1] ?? $item->attr1;
+      if ($show_attribute_label) {
+        $allowed_values = $item->possibleValues();
+        if ($item->attr0) {
+          $label = $allowed_values[$item->attr0] ?? $item->attr0;
+        }
+        elseif ($item->attr1) {
+          $label = $allowed_values[$item->attr1] ?? $item->attr1;
+        }
       }
 
-      if ($item->format) {
+      if ($item->format || $render_as_html) {
         $element[$delta]['value'] = [
           '#type' => 'processed_text',
           '#text' => $item->value,
-          '#format' => $item->format,
+          '#format' => $item->format ?: 'full_html',
           '#langcode' => $item->getLangcode(),
         ];
       }

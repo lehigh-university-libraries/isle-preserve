@@ -6,7 +6,6 @@ dependencies:
     - 'block_content:basic:15871410-b6c8-4336-b587-6f9c6ff97c0f'
   module:
     - block_content
-    - islandora
   theme:
     - lehigh
 id: footer_contact
@@ -20,12 +19,5 @@ settings:
   label: 'Footer Contact'
   label_display: '0'
   provider: block_content
-  status: true
-  info: ''
   view_mode: full
-visibility:
-  media_source_mimetype:
-    id: media_source_mimetype
-    negate: false
-    context_mapping: {  }
-    mimetype: ''
+visibility: {  }

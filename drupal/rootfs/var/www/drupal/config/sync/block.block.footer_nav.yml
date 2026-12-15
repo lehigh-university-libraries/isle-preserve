@@ -5,7 +5,6 @@ dependencies:
   config:
     - system.menu.footer-nav
   module:
-    - islandora
     - system
   theme:
     - lehigh
@@ -21,11 +20,6 @@ settings:
   label_display: '0'
   provider: system
   level: 1
-  depth: 0
+  depth: null
   expand_all_items: false
-visibility:
-  media_source_mimetype:
-    id: media_source_mimetype
-    negate: false
-    context_mapping: {  }
-    mimetype: ''
+visibility: {  }

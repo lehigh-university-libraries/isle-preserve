@@ -8,7 +8,7 @@ spec:
     app: islandora-libreoffice
   ports:
     - protocol: TCP
-      port: 8090
+      port: 8080
       targetPort: 8080
 ---
 apiVersion: apps/v1
@@ -27,11 +27,16 @@ spec:
     spec:
       containers:
         - name: scyllaridae-libreoffice
-          image: lehighlts/scyllaridae-libreoffice:main@sha256:0393269cb6c56f32728fef5b9dcacae267bc4d8b2df6da1d2b7eff9f2a56b6b9
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-libreoffice:main@sha256:58ae1d7f9f8b209af22ce4d4989f43355679dfde829aa1ba51b10d6515c0c934
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
+            - name: CERT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: islandora-prod-ca
+                  key: islandora-prod.pem
           resources:
             requests:
               memory: "128Mi"
@@ -39,8 +44,7 @@ spec:
             limits:
               memory: "1Gi"
           ports:
-            - hostPort: 8090
-              containerPort: 8080
+            - containerPort: 8080
           readinessProbe:
             httpGet:
               path: /healthcheck

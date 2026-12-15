@@ -5,9 +5,10 @@ metadata:
   name: islandora-microservices
   annotations:
     nginx.ingress.kubernetes.io/rewrite-target: /$2
-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "1800"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "1800"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "1800"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "7200"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "7200"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "7200"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
 spec:
   tls:
     - hosts:
@@ -95,6 +96,20 @@ spec:
                 name: islandora-openai-htr
                 port:
                   number: 8080
+          - path: /scribe-book
+            pathType: Prefix
+            backend:
+              service:
+                name: islandora-scribe-book
+                port:
+                  number: 8080
+          - path: /scribe
+            pathType: Prefix
+            backend:
+              service:
+                name: islandora-scribe
+                port:
+                  number: 8080
           - path: /cleanpdf
             pathType: Prefix
             backend:
@@ -107,5 +122,19 @@ spec:
             backend:
               service:
                 name: sentence-transformer
+                port:
+                  number: 8080
+          - path: /warc
+            pathType: Prefix
+            backend:
+              service:
+                name: islandora-tn-warc
+                port:
+                  number: 8080
+          - path: /zip
+            pathType: Prefix
+            backend:
+              service:
+                name: islandora-tn-zip
                 port:
                   number: 8080

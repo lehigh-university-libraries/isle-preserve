@@ -1,34 +1,50 @@
-FROM islandora/imagemagick:alpine-3.20.2-imagemagick-7.1.1.36-r0@sha256:a1fa03a18e7e232e380d070d196dc2c0e0a8762dd385640b932e28fcacfd9b05 as imagemagick
-FROM islandora/leptonica:alpine-3.20.2-leptonica-1.84.1-r0@sha256:9e9e46a328d8b55a61a352a6b06ff175f98e40cd5773c9bf93aac58fb56b65f7 as leptonica
-FROM islandora/drupal:4@sha256:47bff97b55216814462ec4a002da079cd7584cee62446d9a69fb2bd6e01c3279
+FROM islandora/drupal:7.1.3@sha256:cb5407046d41ea8a27bad7ecceb3baa7bb752d34b454711e9c5964d7848895d6
 
 ARG \
-    # renovate: datasource=repology depName=alpine_3_20/php83-pdo_sqlite
-    PHP_VERSION=8.3.15-r0 \
-    # renovate: datasource=repology depName=alpine_3_20/php83-pecl-uploadprogress
-    PHP_MEMCACHE_VERSION=8.2-r0 \
-    # renovate: datasource=repology depName=alpine_3_20/php83-pecl-uploadprogress
-    PHP_UPLOAD_VERSION=2.0.2-r1 \
-    # renovate: datasource=repology depName=alpine_3_20/php83-pecl-xhprof
-    PHP_XHPROF_VERSION=2.3.9-r2 \
-    # renovate: datasource=repology depName=alpine_3_20/ffmpeg
-    FFMPEG_VERSION=6.1.1-r8
+    # renovate: datasource=repology depName=alpine_3_24/ffmpeg
+    FFMPEG_VERSION=8.1.3-r0 \
+    # renovate: datasource=repology depName=alpine_3_24/imagemagick
+    IMAGEMAGICK_VERSION=7.1.2.35-r0 \
+    # renovate: datasource=repology depName=alpine_3_24/php84
+    PHP_VERSION=8.4.28-r0 \
+    # renovate: datasource=repology depName=alpine_3_24/php84-pecl-memcache
+    PHP_MEMCACHE_VERSION=8.2-r1 \
+    # renovate: datasource=repology depName=alpine_3_24/php84-pecl-uploadprogress
+    PHP_UPLOAD_VERSION=2.0.2-r2 \
+    # renovate: datasource=repology depName=alpine_3_24/php84-pecl-xhprof
+    PHP_XHPROF_VERSION=2.3.10-r1 \
+    # renovate: datasource=repology depName=alpine_3_24/poppler
+    POPPLER_VERSION=25.12.0-r1 \
+    # renovate: datasource=repology depName=alpine_3_24/vips
+    VIPS_VERSION=8.18.2-r0
 
-RUN --mount=type=bind,from=imagemagick,source=/packages,target=/packages \
-    --mount=type=bind,from=imagemagick,source=/etc/apk/keys,target=/etc/apk/keys-imagemagick \
-    --mount=type=bind,from=leptonica,source=/packages,target=/packages-leptonica \
-    --mount=type=bind,from=leptonica,source=/etc/apk/keys,target=/etc/apk/keys-leptonica \
-    cp -r /etc/apk/keys-imagemagick/* /etc/apk/keys-leptonica/* /etc/apk/keys/ && \
-    apk update && \
-    apk upgrade --available && \
-    apk add --no-cache \
-      /packages/imagemagick-*.apk /packages-leptonica/leptonica-*.apk \
-      php83-pdo_sqlite=="${PHP_VERSION}" \
-      php83-pecl-uploadprogress=="${PHP_UPLOAD_VERSION}" \
-      php83-pecl-memcache=="${PHP_MEMCACHE_VERSION}" \
-      php83-pecl-xhprof=="${PHP_XHPROF_VERSION}" \
-      ffmpeg=="${FFMPEG_VERSION}" && \
+RUN apk add --no-cache \
+      ffmpeg=="${FFMPEG_VERSION}" \
+      imagemagick=="${IMAGEMAGICK_VERSION}" \
+      php84-pdo_sqlite=="${PHP_VERSION}" \
+      php84-pecl-uploadprogress=="${PHP_UPLOAD_VERSION}" \
+      php84-pecl-memcache=="${PHP_MEMCACHE_VERSION}" \
+      php84-pecl-xhprof=="${PHP_XHPROF_VERSION}" \
+      poppler-utils=="${POPPLER_VERSION}" \
+      vips=="${VIPS_VERSION}" && \
     cleanup.sh
+
+ARG \
+  TARGETARCH \
+  # renovate: datasource=github-releases depName=crosswalk packageName=lehigh-university-libraries/crosswalk
+  CROSSWALK_VERSION=0.3.9 \
+  CROSSWALK_BASE_URL="https://github.com/lehigh-university-libraries/crosswalk/releases/download/v${CROSSWALK_VERSION}" \
+  CROSSWALK_AMD64=crosswalk_Linux_x86_64.tar.gz \
+  CROSSWALK_AMD64_SHA256="77b29f8f34c030d6b52194b7d9dcb41b087810a984be43f8c9615316658ef2fe" \
+  CROSSWALK_ARM64=crosswalk_Linux_arm64.tar.gz \
+  CROSSWALK_ARM64_SHA256="b4ed72b250ce1f774d54f39171b783b8745b4eb2b313ea221da75f5aa7967ab5"
+
+RUN --mount=type=cache,id=crosswalk-downloads-${TARGETARCH},sharing=locked,target=/opt/downloads \
+    if [ "${TARGETARCH}" = "amd64" ]; then \
+        download.sh --url "${CROSSWALK_BASE_URL}/${CROSSWALK_AMD64}" --sha256 "${CROSSWALK_AMD64_SHA256}" --dest /usr/local/bin ; \
+    else \
+        download.sh --url "${CROSSWALK_BASE_URL}/${CROSSWALK_ARM64}" --sha256 "${CROSSWALK_ARM64_SHA256}" --dest /usr/local/bin ; \
+    fi
 
 COPY --link rootfs /
 
