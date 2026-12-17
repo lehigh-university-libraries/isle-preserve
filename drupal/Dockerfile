@@ -1,10 +1,12 @@
-FROM islandora/drupal:7.1.3@sha256:cb5407046d41ea8a27bad7ecceb3baa7bb752d34b454711e9c5964d7848895d6
+FROM islandora/drupal:7.3.1@sha256:c40baa33921154ed659227ef53954ed5ad6eb09928b10e97791f7e29581af5c5
 
 ARG \
+    TARGETARCH \
     # renovate: datasource=repology depName=alpine_3_24/ffmpeg
-    FFMPEG_VERSION=8.1.3-r0 \
+    FFMPEG_VERSION=8.1.4-r0 \
     # renovate: datasource=repology depName=alpine_3_24/imagemagick
-    IMAGEMAGICK_VERSION=7.1.2.35-r0 \
+    IMAGEMAGICK_VERSION=7.1.2.38-r0 \
+    IMAGEMAGICK_ARM64_VERSION=7.1.2.37-r0 \
     # renovate: datasource=repology depName=alpine_3_24/php84
     PHP_VERSION=8.4.28-r0 \
     # renovate: datasource=repology depName=alpine_3_24/php84-pecl-memcache
@@ -18,7 +20,8 @@ ARG \
     # renovate: datasource=repology depName=alpine_3_24/vips
     VIPS_VERSION=8.18.2-r0
 
-RUN apk add --no-cache \
+RUN if [ "${TARGETARCH}" = "arm64" ]; then IMAGEMAGICK_VERSION="${IMAGEMAGICK_ARM64_VERSION}"; fi && \
+    apk add --no-cache \
       ffmpeg=="${FFMPEG_VERSION}" \
       imagemagick=="${IMAGEMAGICK_VERSION}" \
       php84-pdo_sqlite=="${PHP_VERSION}" \
