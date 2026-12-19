@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: scribe-pdf
-          image: lehighlts/scyllaridae-scribe-pdf:main@sha256:01acf26f2cde65548aed1f0efef2fe3623ea695321edbe587612490c1a3b1fe3
+          image: lehighlts/scyllaridae-scribe-pdf:main@sha256:6611a870498ff5d6c60274b46f789037a84562ef036886d9465b01ff902331f0
           imagePullPolicy: IfNotPresent
           env:
             - name: SCRIBE_API_URL
@@ -83,7 +83,7 @@ spec:
     spec:
       containers:
         - name: mergepdf
-          image: islandora/mergepdf:reuse-hocr@sha256:ae9e18e0018d627b5ac8714fbc3208eecf206f36cb2a647ba797a57fbb1d20eb
+          image: islandora/mergepdf:reuse-hocr@sha256:6cc3b19afa6abea5c39dd9a70d87558b96d2e7e04a0dd290ae5d8419ef5e888d
           imagePullPolicy: IfNotPresent
           env:
             - name: SCYLLARIDAE_YML_PATH
