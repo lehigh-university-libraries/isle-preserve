@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-htr
-          image: ghcr.io/lehigh-university-libraries/scyllaridae-openai-htr:main@sha256:f10528773e6cfea23bb7c3cc6c47326f577adcd40b74a70699b5a8527438afc4
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-openai-htr:main@sha256:6204237575b513206635b89220772abeaafff60ec3540cdda9231a5d8b167ae4
           imagePullPolicy: IfNotPresent
           env:
             - name: OPENAI_API_KEY

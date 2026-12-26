@@ -15,14 +15,14 @@ services:
       ALPACA_DERIVATIVE_COVERPAGE_URL: http://coverpage:8080
   coverpage:
     logging: *logging
-    image: ghcr.io/lehigh-university-libraries/scyllaridae-coverpage:main@sha256:6e4439a461c18349212bb1a78fb42a190097a75f92ad9cbefc041ab8cc69de75
+    image: ghcr.io/lehigh-university-libraries/scyllaridae-coverpage:main@sha256:df4db6fbcabbeb5eb6cc7dec57fdd8d0081cd29fa8bcec05cdcd0cbe25aac571
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     volumes:
       - ./certs/rootCA.pem:/app/ca.pem:r
   mergepdf:
     logging: *logging
-    image: islandora/mergepdf:reuse-hocr@sha256:ae9e18e0018d627b5ac8714fbc3208eecf206f36cb2a647ba797a57fbb1d20eb
+    image: islandora/mergepdf:reuse-hocr@sha256:6cc3b19afa6abea5c39dd9a70d87558b96d2e7e04a0dd290ae5d8419ef5e888d
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
       MAX_THREADS: 3
@@ -32,7 +32,7 @@ services:
       - source: JWT_PUBLIC_KEY
   libreoffice:
     logging: *logging
-    image: ghcr.io/lehigh-university-libraries/scyllaridae-libreoffice:main@sha256:58ae1d7f9f8b209af22ce4d4989f43355679dfde829aa1ba51b10d6515c0c934
+    image: ghcr.io/lehigh-university-libraries/scyllaridae-libreoffice:main@sha256:26bd3e114298103f16ead02e58bd90a8a3e57804d48a09ce381d822b4735adf2
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     secrets:
@@ -41,7 +41,7 @@ services:
       - source: JWT_PUBLIC_KEY
   houdini:
     logging: *logging
-    image: islandora/houdini:7.1.3@sha256:d19ab4c8c926be4c6f9a695a444c7f65361fb8b55fd38314048b808a8ab64c56
+    image: islandora/houdini:7.3.1@sha256:68c8ec54433c7a205291bab3224787d917362236963caea6ddf8b4287f69f231
     environment:
       JWKS_URI: https://${DOMAIN}/oauth/discovery/keys
     secrets:

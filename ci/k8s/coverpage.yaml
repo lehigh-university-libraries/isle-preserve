@@ -36,7 +36,7 @@ spec:
                 path: ca.pem
       containers:
         - name: scyllaridae-coverpage
-          image: ghcr.io/lehigh-university-libraries/scyllaridae-coverpage:main@sha256:6e4439a461c18349212bb1a78fb42a190097a75f92ad9cbefc041ab8cc69de75
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-coverpage:main@sha256:df4db6fbcabbeb5eb6cc7dec57fdd8d0081cd29fa8bcec05cdcd0cbe25aac571
           env:
             - name: "JWKS_URI"
               value: "https://preserve.lehigh.edu/oauth/discovery/keys"
