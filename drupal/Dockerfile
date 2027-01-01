@@ -1,4 +1,4 @@
-FROM islandora/drupal:7.3.1@sha256:c40baa33921154ed659227ef53954ed5ad6eb09928b10e97791f7e29581af5c5
+FROM islandora/drupal:7.3.1@sha256:c4af239a7ed7d4e0cd18ba491b4c39b9fea39c22788a4d1982488e9011ff6cab
 
 ARG \
     TARGETARCH \
@@ -8,7 +8,7 @@ ARG \
     IMAGEMAGICK_VERSION=7.1.2.38-r0 \
     IMAGEMAGICK_ARM64_VERSION=7.1.2.37-r0 \
     # renovate: datasource=repology depName=alpine_3_24/php84
-    PHP_VERSION=8.4.28-r0 \
+    PHP_VERSION=8.4.29-r0 \
     # renovate: datasource=repology depName=alpine_3_24/php84-pecl-memcache
     PHP_MEMCACHE_VERSION=8.2-r1 \
     # renovate: datasource=repology depName=alpine_3_24/php84-pecl-uploadprogress
@@ -35,7 +35,7 @@ RUN if [ "${TARGETARCH}" = "arm64" ]; then IMAGEMAGICK_VERSION="${IMAGEMAGICK_AR
 ARG \
   TARGETARCH \
   # renovate: datasource=github-releases depName=crosswalk packageName=lehigh-university-libraries/crosswalk
-  CROSSWALK_VERSION=0.3.9 \
+  CROSSWALK_VERSION=0.6.0 \
   CROSSWALK_BASE_URL="https://github.com/lehigh-university-libraries/crosswalk/releases/download/v${CROSSWALK_VERSION}" \
   CROSSWALK_AMD64=crosswalk_Linux_x86_64.tar.gz \
   CROSSWALK_AMD64_SHA256="77b29f8f34c030d6b52194b7d9dcb41b087810a984be43f8c9615316658ef2fe" \
