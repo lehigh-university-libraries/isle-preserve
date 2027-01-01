@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-mergepdf
-          image: islandora/mergepdf:reuse-hocr@sha256:ae9e18e0018d627b5ac8714fbc3208eecf206f36cb2a647ba797a57fbb1d20eb
+          image: islandora/mergepdf:reuse-hocr@sha256:6cc3b19afa6abea5c39dd9a70d87558b96d2e7e04a0dd290ae5d8419ef5e888d
           imagePullPolicy: IfNotPresent
           env:
             - name: MAX_THREADS

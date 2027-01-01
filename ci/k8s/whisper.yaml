@@ -45,7 +45,7 @@ spec:
                 path: ca.pem
       containers:
         - name: scyllaridae-whisper
-          image: ghcr.io/lehigh-university-libraries/scyllaridae-whisper:main@sha256:d8ae3d21b69713c42f1ef4d8df1f9cb170c3809b7e2b05eacb7a7476f2b6a748
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-whisper:main@sha256:fee6ab5d489bb0379fbcdca620f69e9f12b6f8d06327ebd6ccfc1d076b3efa81
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"

@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-ocrpdf
-          image: ghcr.io/lehigh-university-libraries/scyllaridae-ocrpdf:main@sha256:fa5c43e07339e49834456facb581c3ccc41ed6c33446d242b6d9fa6650a1dd77
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-ocrpdf:main@sha256:ebb963147dcfa8c3d286b2b92cd64fff822658129d56baad437257935300d0e8
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"

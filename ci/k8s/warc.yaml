@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: scyllaridae-tn-warc
-          image: ghcr.io/lehigh-university-libraries/scyllaridae-tn-warc:main@sha256:d0788a62ddce708c40756191f5f06c016c946359135e7c84f3f4b1cfae7a8931
+          image: ghcr.io/lehigh-university-libraries/scyllaridae-tn-warc:main@sha256:4334fd95c22498d9458f9297bc78bc478a1209c3a0d6269b4b04a601360605f2
           imagePullPolicy: IfNotPresent
           env:
             - name: "JWKS_URI"
